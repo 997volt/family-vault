@@ -20,6 +20,7 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 | Agenci AI | MCP/CLI, domyślnie `--read-only`, zapis tylko po jawnym włączeniu |
 | Dane w repozytorium | Brak jakichkolwiek danych osobowych, prawdziwych źródeł i prawdziwych życiorysów |
 | Język UI | Polski |
+| Licencja | MIT |
 
 ## Co będzie, a czego nie ma w tym repo
 
@@ -69,4 +70,4 @@ Kod aplikacji nie może zawierać żadnych danych użytkownika. Aplikacja ma otw
 
 ## Licencja
 
-Jeszcze nie wybrana. Do czasu jej ustalenia repozytorium jest dokumentacją projektową, a nie gotowym oprogramowaniem.
+Projekt jest udostępniany na licencji **MIT**. Szczegóły w pliku [LICENSE](LICENSE).

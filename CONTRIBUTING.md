@@ -104,4 +104,4 @@ Jeśli omyłkowo dane prywatne trafiły do commita:
 
 ## 9. Licencja
 
-Licencja nie została jeszcze wybrana. Przed dodaniem kodu i przyjmowaniem zewnętrznych wkładów trzeba ją ustalić.
+Projekt jest udostępniany na licencji **MIT**. Szczegóły w pliku [LICENSE](LICENSE).
