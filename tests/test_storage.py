@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -161,6 +162,24 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(len(vault.list_events("p_one")), 1)
             with self.assertRaises(VaultError):
                 vault.list_events("p_missing")
+
+    def test_dossiers_directory_symlink_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "vault"
+            outside = Path(tmp) / "outside"
+            vault = make_sample_vault(root)
+            outside.mkdir()
+            shutil.move(str(root / "dossiers" / "d_example.md"), str(outside / "d_example.md"))
+            (root / "dossiers").rmdir()
+            try:
+                (root / "dossiers").symlink_to(outside, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks are not available")
+            report = vault.validate()
+            self.assertFalse(report["ok"])
+            self.assertTrue(any("symlink" in error for error in report["errors"]))
+            with self.assertRaises(ValidationError):
+                vault.get_dossier("d_example")
 
     def test_no_temporary_files_after_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
