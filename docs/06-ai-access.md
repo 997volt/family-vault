@@ -64,7 +64,7 @@ python3 -m family_vault --vault /path/to/private-vault document d_...
 
 | Narzędzie | Opis |
 |---|---|
-| `get_vault_info` | Wersja schematu, rewizja, liczniki, tryb odczytu/zapisu. |
+| `get_vault_info` | Wersja schematu, rewizja i liczniki encji. |
 | `list_people` | Lista osób. |
 | `get_person` | Osoba po ID. |
 | `search_people` | Wyszukiwanie osób. |

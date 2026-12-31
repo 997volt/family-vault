@@ -81,7 +81,7 @@ python3 -m family_vault.migration \
   --vault /path/to/new-private-vault
 ```
 
-CLI tylko do odczytu:
+CLI tylko do odczytu (uruchamiane z katalogu repozytorium):
 
 ```bash
 python3 -m family_vault --vault /path/to/private-vault info
