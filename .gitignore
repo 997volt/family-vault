@@ -1,0 +1,14 @@
+# Private vaults and user data — never commit
+private-data/
+vault/
+*.private.json
+*.private.md
+*.bak
+
+# Local tooling
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.DS_Store
+Thumbs.db
