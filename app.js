@@ -1,4 +1,4 @@
-/* Family Vault — read-only browser UI (Phase 2). No user data lives here. */
+/* Family Vault — local browser editor (Phase 3). No user data lives here. */
 (function () {
   "use strict";
 
@@ -34,6 +34,14 @@
     unknown: "nieznane",
   };
   const PRIVACY_PL = { private: "prywatny", family: "rodzinny", public: "publiczny" };
+  const DATEQ_PL = {
+    exact: "dokładna",
+    approx: "około",
+    before: "przed",
+    after: "po",
+    unknown: "nieznana",
+  };
+  const DATE_QUALIFIERS = ["exact", "approx", "before", "after", "unknown"];
   const EVENT_PL = {
     residence: "miejsce zamieszkania",
     education: "edukacja",
@@ -53,8 +61,10 @@
     rootId: null,
     zoom: 1,
     personSearch: "",
+    dirty: false,
   };
   let toastTimer = null;
+  let saving = false;
 
   init();
 
@@ -70,9 +80,11 @@
   function bindEvents() {
     $("btnOpenDir").addEventListener("click", openDirectory);
     $("btnStartDir").addEventListener("click", openDirectory);
-    $("btnOpenZip").addEventListener("click", () => $("zipInput").click());
-    $("btnStartZip").addEventListener("click", () => $("zipInput").click());
-    $("btnStartFolder").addEventListener("click", () => $("folderInput").click());
+    $("btnOpenZip").addEventListener("click", openZipPicker);
+    $("btnStartZip").addEventListener("click", openZipPicker);
+    $("btnStartFolder").addEventListener("click", openFolderPicker);
+    $("btnSave").addEventListener("click", saveVault);
+    $("btnNewPerson").addEventListener("click", () => openPersonEditor(null));
     $("btnClose").addEventListener("click", closeVault);
     $("zipInput").addEventListener("change", openZipFile);
     $("folderInput").addEventListener("change", openFolderFiles);
@@ -100,10 +112,32 @@
       tab.addEventListener("click", () => setTab(tab.dataset.tab));
     });
     $("workspace").addEventListener("click", handleWorkspaceClick);
+    const dialog = $("editorDialog");
+    dialog.addEventListener("close", () => {
+      dialog.innerHTML = "";
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) closeEditor();
+    });
+    window.addEventListener("beforeunload", (event) => {
+      if (state.dirty) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
   }
 
   function esc(value) {
     return Core.escapeHtml(value);
+  }
+
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function confirmDiscardChanges() {
+    if (!state.vault || !state.dirty) return true;
+    return window.confirm("Masz niezapisane zmiany. Odrzucić je i kontynuować?");
   }
 
   function render() {
@@ -111,11 +145,15 @@
     $("startScreen").classList.toggle("hidden", hasVault);
     $("workspace").classList.toggle("hidden", !hasVault);
     $("btnClose").classList.toggle("hidden", !hasVault);
+    $("btnSave").classList.toggle("hidden", !hasVault);
+    $("dirtyBadge").classList.toggle("hidden", !hasVault || !state.dirty);
     $("sourceBadge").classList.toggle("hidden", !hasVault);
     if (!hasVault) {
       $("sourceBadge").textContent = "";
       return;
     }
+    $("btnSave").textContent = state.vault.handle ? "Zapisz" : "Eksportuj ZIP";
+    $("btnSave").disabled = !state.dirty;
     $("sourceBadge").textContent = `${state.vault.sourceLabel}: ${state.vault.name}`;
     renderSidebar();
     renderToolbar();
@@ -149,11 +187,22 @@
     toastTimer = window.setTimeout(() => element.classList.add("hidden"), 3800);
   }
 
+  function openZipPicker() {
+    if (!confirmDiscardChanges()) return;
+    $("zipInput").click();
+  }
+
+  function openFolderPicker() {
+    if (!confirmDiscardChanges()) return;
+    $("folderInput").click();
+  }
+
   async function openDirectory() {
+    if (!confirmDiscardChanges()) return;
     clearStartError();
     if (typeof window.showDirectoryPicker === "function") {
       try {
-        const handle = await window.showDirectoryPicker({ mode: "read" });
+        const handle = await window.showDirectoryPicker({ mode: "readwrite" });
         await loadDirectoryHandle(handle);
         return;
       } catch (error) {
@@ -193,6 +242,7 @@
       files,
       name: handle.name || "vault",
       sourceLabel: "Katalog",
+      handle,
     });
   }
 
@@ -233,7 +283,7 @@
         indexText,
         files,
         name,
-        sourceLabel: "Katalog (wybór plików)",
+        sourceLabel: "Katalog (edycja w pamięci)",
       });
     } catch (error) {
       showError("Nie udało się wczytać katalogu: " + error.message);
@@ -252,7 +302,7 @@
         indexText: extracted.indexText,
         files: extracted.files,
         name: file.name || "ZIP vault",
-        sourceLabel: "ZIP",
+        sourceLabel: "ZIP (edycja w pamięci)",
       });
     } catch (error) {
       showError("Nie udało się otworzyć ZIP-a: " + error.message);
@@ -263,7 +313,7 @@
     return String(path || "").replace(/\\/g, "/").replace(/^\.\//, "");
   }
 
-  async function loadVaultData({ indexText, files, name, sourceLabel }) {
+  async function loadVaultData({ indexText, files, name, sourceLabel, handle }) {
     let raw;
     try {
       raw = JSON.parse(indexText);
@@ -301,6 +351,10 @@
       maps,
       name: name || "vault",
       sourceLabel: sourceLabel || "Vault",
+      handle: handle || null,
+      baseIndex: clone(index),
+      baseFiles: new Map([...files].map(([path, entry]) => [path, entry.text])),
+      baseHashes: new Map(hashes),
     };
     state.tab = "tree";
     state.selectedDossierId = null;
@@ -310,6 +364,7 @@
     state.rootId = Core.defaultRootId(index);
     state.selectedPersonId = state.rootId;
     state.zoom = 1;
+    state.dirty = false;
     clearStartError();
     render();
   }
@@ -327,7 +382,9 @@
   }
 
   function closeVault() {
+    if (!confirmDiscardChanges()) return;
     state.vault = null;
+    state.dirty = false;
     state.tab = "tree";
     state.selectedPersonId = null;
     state.selectedDossierId = null;
@@ -390,6 +447,12 @@
   }
 
   function handleWorkspaceClick(event) {
+    const actionTarget = event.target.closest("[data-action]");
+    if (actionTarget) {
+      event.preventDefault();
+      handleAction(actionTarget.dataset.action, actionTarget.dataset);
+      return;
+    }
     const personTarget = event.target.closest("[data-person-id]");
     if (personTarget) {
       event.preventDefault();
@@ -406,6 +469,850 @@
     if (sourceTarget) {
       event.preventDefault();
       selectSource(sourceTarget.dataset.sourceId);
+    }
+  }
+
+  function handleAction(action, dataset) {
+    switch (action) {
+      case "new-person":
+        openPersonEditor(null);
+        break;
+      case "edit-person":
+        if (state.selectedPersonId) openPersonEditor(state.selectedPersonId);
+        break;
+      case "delete-person":
+        deletePerson();
+        break;
+      case "new-relation":
+        openRelationEditor();
+        break;
+      case "edit-relation":
+        if (dataset.relationId) openRelationEditor(dataset.relationId);
+        break;
+      case "delete-relation":
+        if (dataset.relationId) deleteRelation(dataset.relationId);
+        break;
+      case "new-event":
+        openEventEditor(null);
+        break;
+      case "edit-event":
+        if (dataset.eventId) openEventEditor(dataset.eventId);
+        break;
+      case "delete-event":
+        if (dataset.eventId) deleteEvent(dataset.eventId);
+        break;
+      case "new-dossier":
+        openDossierEditor(null);
+        break;
+      case "edit-dossier":
+        if (dataset.dossierId) openDossierEditor(dataset.dossierId);
+        break;
+      case "new-source":
+        openSourceEditor(null);
+        break;
+      case "edit-source":
+        if (dataset.sourceId) openSourceEditor(dataset.sourceId);
+        break;
+      case "delete-source":
+        if (dataset.sourceId) deleteSource(dataset.sourceId);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function fileTexts() {
+    return new Map([...state.vault.files].map(([path, entry]) => [path, entry.text]));
+  }
+
+  function refreshReport() {
+    state.vault.report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
+  }
+
+  function afterEdit() {
+    if (!state.vault) return;
+    state.vault.maps = buildMaps(state.vault.index);
+    refreshReport();
+    state.dirty = true;
+    render();
+  }
+
+  function deletePerson() {
+    const person = state.vault && state.vault.maps.people.get(state.selectedPersonId);
+    if (!person) return;
+    if (!window.confirm(`Usunąć osobę „${person.displayName || "NN"}” wraz z jej relacjami i wydarzeniami?`)) return;
+    const index = state.vault.index;
+    const id = person.id;
+    index.people = index.people.filter((item) => item.id !== id);
+    index.relationships = index.relationships.filter((relationship) => {
+      if (relationship.type === "parent-child") return relationship.parent !== id && relationship.child !== id;
+      if (relationship.type === "spouse") return relationship.personA !== id && relationship.personB !== id;
+      return true;
+    });
+    index.events = index.events.filter((event) => event.personId !== id);
+    for (const dossier of index.dossiers) dossier.subjectIds = dossier.subjectIds.filter((subjectId) => subjectId !== id);
+    state.rootId = Core.defaultRootId(index);
+    state.selectedPersonId = state.rootId;
+    state.selectedDossierId = null;
+    state.selectedSourceId = null;
+    state.tab = "tree";
+    afterEdit();
+  }
+
+  function deleteSource(sourceId) {
+    if (!state.vault) return;
+    const source = state.vault.maps.sources.get(sourceId);
+    if (!source) return;
+    if (!window.confirm(`Usunąć źródło „${source.title || "(bez tytułu)"}”?`)) return;
+    const index = state.vault.index;
+    index.sources = index.sources.filter((item) => item.id !== sourceId);
+    for (const person of index.people) person.sources = (person.sources || []).filter((id) => id !== sourceId);
+    for (const relationship of index.relationships) relationship.sources = (relationship.sources || []).filter((id) => id !== sourceId);
+    for (const event of index.events) event.sources = (event.sources || []).filter((id) => id !== sourceId);
+    for (const dossier of index.dossiers) dossier.sources = (dossier.sources || []).filter((id) => id !== sourceId);
+    state.selectedSourceId = null;
+    afterEdit();
+  }
+
+  function deleteEvent(eventId) {
+    if (!state.vault) return;
+    const index = state.vault.index;
+    const event = index.events.find((item) => item.id === eventId);
+    if (!event) return;
+    if (!window.confirm(`Usunąć wydarzenie „${event.title || event.type}”?`)) return;
+    index.events = index.events.filter((item) => item.id !== eventId);
+    afterEdit();
+  }
+
+  function deleteRelation(relationId) {
+    if (!state.vault) return;
+    const index = state.vault.index;
+    const relationship = index.relationships.find((item) => item.id === relationId);
+    if (!relationship) return;
+    if (!window.confirm("Usunąć tę relację?")) return;
+    index.relationships = index.relationships.filter((item) => item.id !== relationId);
+    afterEdit();
+  }
+
+  function uniqueId(prefix) {
+    const index = state.vault.index;
+    const used = new Set([
+      ...index.people.map((item) => item.id),
+      ...index.relationships.map((item) => item.id),
+      ...index.events.map((item) => item.id),
+      ...index.sources.map((item) => item.id),
+      ...index.dossiers.map((item) => item.id),
+    ]);
+    let id;
+    do {
+      const random = (window.crypto && window.crypto.randomUUID)
+        ? window.crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+        : Math.random().toString(36).slice(2, 14);
+      id = `${prefix}_${random}`;
+    } while (used.has(id));
+    return id;
+  }
+
+  function splitComma(value) {
+    return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
+  }
+
+  function textValue(id) {
+    const element = $(id);
+    return element ? element.value.trim() : "";
+  }
+
+  function checkedValues(name) {
+    return [...document.querySelectorAll(`#editorDialog input[name="${name}"]:checked`)].map((input) => input.value);
+  }
+
+  function selectOptions(values, labels, selected) {
+    return values.map((value) =>
+      `<option value="${esc(value)}"${value === selected ? " selected" : ""}>${esc(labels[value] || value)}</option>`
+    ).join("");
+  }
+
+  function sourceCheckboxes(selectedIds, name = "sources") {
+    const sources = [...state.vault.maps.sources.values()].sort((a, b) =>
+      String(a.title || "").localeCompare(String(b.title || ""), "pl")
+    );
+    if (!sources.length) return '<div class="check-empty">Brak źródeł.</div>';
+    return `<div class="check-grid">${sources.map((source) =>
+      `<label><input type="checkbox" name="${esc(name)}" value="${esc(source.id)}"${selectedIds.includes(source.id) ? " checked" : ""}>${esc(source.title || "(bez tytułu)")}</label>`
+    ).join("")}</div>`;
+  }
+
+  function subjectCheckboxes(selectedIds, name = "subjects") {
+    const people = Core.sortPeople(state.vault.index.people);
+    if (!people.length) return '<div class="check-empty">Brak osób.</div>';
+    return `<div class="check-grid">${people.map((person) =>
+      `<label><input type="checkbox" name="${esc(name)}" value="${esc(person.id)}"${selectedIds.includes(person.id) ? " checked" : ""}>${esc(person.displayName || "NN")}</label>`
+    ).join("")}</div>`;
+  }
+
+  function eventInputs(prefix, event) {
+    const date = event && event.date ? event.date : {};
+    return `
+      <div class="field"><span>Data (tekst)</span><input id="${prefix}_text" value="${esc(date.text || "")}"></div>
+      <div class="field"><span>Rok</span><input id="${prefix}_year" type="number" min="1" max="2200" value="${esc(date.year == null ? "" : date.year)}"></div>
+      <div class="field"><span>Kwalifikator</span><select id="${prefix}_qual">${selectOptions(DATE_QUALIFIERS, DATEQ_PL, date.qualifier || "unknown")}</select></div>
+      <div class="field"><span>Miejsce</span><input id="${prefix}_place" value="${esc(event && event.place ? event.place : "")}"></div>`;
+  }
+
+  function readEvent(prefix, oldEvent) {
+    const text = textValue(`${prefix}_text`);
+    const yearRaw = textValue(`${prefix}_year`);
+    const year = yearRaw && Number.isFinite(Number(yearRaw)) ? Number(yearRaw) : null;
+    const qualifier = textValue(`${prefix}_qual`) || "unknown";
+    const place = textValue(`${prefix}_place`);
+    const oldNote = oldEvent && oldEvent.note ? oldEvent.note : "";
+    if (!text && year === null && !place && !oldNote) return null;
+    const oldDate = oldEvent && oldEvent.date ? oldEvent.date : {};
+    return {
+      ...(oldEvent || {}),
+      date: { ...oldDate, text, year, qualifier },
+      place,
+    };
+  }
+
+  function formShell(title, body, saveLabel, wide = false) {
+    return `
+      <div class="dialog-card">
+        <div class="dialog-head">
+          <h2>${esc(title)}</h2>
+          <button type="button" class="icon-button" data-dialog-cancel aria-label="Zamknij">×</button>
+        </div>
+        <div class="dialog-body">${body}</div>
+        <div class="dialog-actions">
+          <button type="button" data-dialog-cancel>Anuluj</button>
+          <button id="dialogSave" type="button" class="primary">${esc(saveLabel)}</button>
+        </div>
+      </div>`;
+  }
+
+  function openEditor(html, wide = false) {
+    const dialog = $("editorDialog");
+    dialog.classList.toggle("wide", wide);
+    dialog.innerHTML = html;
+    dialog.showModal();
+    dialog.querySelectorAll("[data-dialog-cancel]").forEach((button) => {
+      button.addEventListener("click", closeEditor);
+    });
+    const firstField = dialog.querySelector("input, select, textarea");
+    if (firstField) firstField.focus();
+  }
+
+  function closeEditor() {
+    const dialog = $("editorDialog");
+    if (dialog.open) dialog.close();
+    dialog.innerHTML = "";
+  }
+
+  function openPersonEditor(personId) {
+    const existing = personId ? state.vault.maps.people.get(personId) : null;
+    if (personId && !existing) return;
+    const person = existing || {
+      displayName: "",
+      altNames: [],
+      sex: "U",
+      confidence: "unknown",
+      birth: null,
+      death: null,
+      burial: null,
+      occupations: [],
+      notes: "",
+      sources: [],
+    };
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><span>Nazwa wyświetlana</span><input id="pe_name" value="${esc(person.displayName || "")}"></div>
+        <div class="field"><span>Inne nazwiska (przecinkami)</span><input id="pe_alt" value="${esc((person.altNames || []).join(", "))}"></div>
+        <div class="field"><span>Płeć</span><select id="pe_sex">${selectOptions(Object.keys(SEX_PL), SEX_PL, person.sex || "U")}</select></div>
+        <div class="field"><span>Pewność</span><select id="pe_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, person.confidence || "unknown")}</select></div>
+        <div class="form-section">Urodzenie</div>
+        ${eventInputs("pe_birth", person.birth)}
+        <div class="form-section">Śmierć</div>
+        ${eventInputs("pe_death", person.death)}
+        <div class="form-section">Pochówek</div>
+        ${eventInputs("pe_burial", person.burial)}
+        <div class="field full"><span>Zawody (przecinkami)</span><input id="pe_occ" value="${esc((person.occupations || []).join(", "))}"></div>
+        <div class="field full"><span>Notatki</span><textarea id="pe_notes" rows="5">${esc(person.notes || "")}</textarea></div>
+        <div class="field full"><span>Źródła</span>${sourceCheckboxes(person.sources || [])}</div>
+      </div>`;
+    openEditor(formShell(existing ? "Edytuj osobę" : "Nowa osoba", body, "Zapisz osobę"));
+    $("dialogSave").addEventListener("click", () => {
+      const name = textValue("pe_name");
+      if (!name) {
+        window.alert("Nazwa osoby jest wymagana.");
+        return;
+      }
+      const updated = {
+        id: existing ? existing.id : uniqueId("p"),
+        displayName: name,
+        altNames: splitComma(textValue("pe_alt")),
+        sex: textValue("pe_sex"),
+        confidence: textValue("pe_conf"),
+        birth: readEvent("pe_birth", existing && existing.birth),
+        death: readEvent("pe_death", existing && existing.death),
+        burial: readEvent("pe_burial", existing && existing.burial),
+        occupations: splitComma(textValue("pe_occ")),
+        notes: $("pe_notes").value,
+        sources: checkedValues("sources"),
+      };
+      if (existing) {
+        Object.assign(existing, updated);
+      } else {
+        state.vault.index.people.push(updated);
+        state.selectedPersonId = updated.id;
+        state.selectedDossierId = null;
+        state.selectedSourceId = null;
+        state.tab = "tree";
+        if (!state.rootId) state.rootId = updated.id;
+      }
+      closeEditor();
+      afterEdit();
+    });
+  }
+
+  function openEventEditor(eventId) {
+    const existing = eventId ? state.vault.maps.eventsByPerson.get(state.selectedPersonId)?.find((event) => event.id === eventId) || state.vault.index.events.find((event) => event.id === eventId) : null;
+    if (eventId && !existing) return;
+    const personId = existing ? existing.personId : state.selectedPersonId;
+    const person = personId ? state.vault.maps.people.get(personId) : null;
+    if (!personId || !person) {
+      toast("Najpierw wybierz osobę.");
+      return;
+    }
+    const event = existing || {
+      type: "other",
+      date: null,
+      title: "",
+      description: "",
+      place: "",
+      sources: [],
+      confidence: "unknown",
+    };
+    const body = `
+      <p class="field-note">Osoba: ${esc(person.displayName || "NN")}</p>
+      <div class="form-grid">
+        <div class="field"><span>Typ wydarzenia</span><select id="ee_type">${selectOptions(Object.keys(EVENT_PL), EVENT_PL, event.type || "other")}</select></div>
+        <div class="field"><span>Pewność</span><select id="ee_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, event.confidence || "unknown")}</select></div>
+        <div class="form-section">Data i miejsce</div>
+        ${eventInputs("ee", event)}
+        <div class="field full"><span>Tytuł</span><input id="ee_title" value="${esc(event.title || "")}"></div>
+        <div class="field full"><span>Opis</span><textarea id="ee_description" rows="4">${esc(event.description || "")}</textarea></div>
+        <div class="field full"><span>Źródła</span>${sourceCheckboxes(event.sources || [])}</div>
+      </div>`;
+    openEditor(formShell(existing ? "Edytuj wydarzenie" : "Nowe wydarzenie", body, "Zapisz wydarzenie"));
+    $("dialogSave").addEventListener("click", () => {
+      const title = textValue("ee_title");
+      if (!title) {
+        window.alert("Tytuł wydarzenia jest wymagany.");
+        return;
+      }
+      const eventDate = readEvent("ee", existing && existing.date ? existing : null);
+      const updated = {
+        id: existing ? existing.id : uniqueId("e"),
+        personId,
+        type: textValue("ee_type"),
+        date: eventDate ? eventDate.date : null,
+        title,
+        description: $("ee_description").value,
+        place: eventDate ? eventDate.place : "",
+        sources: checkedValues("sources"),
+        confidence: textValue("ee_conf"),
+      };
+      if (existing) {
+        Object.assign(existing, updated);
+      } else {
+        state.vault.index.events.push(updated);
+      }
+      closeEditor();
+      afterEdit();
+    });
+  }
+
+  function openSourceEditor(sourceId) {
+    const existing = sourceId ? state.vault.maps.sources.get(sourceId) : null;
+    if (sourceId && !existing) return;
+    const source = existing || {
+      title: "",
+      author: "",
+      publication: "",
+      date: "",
+      url: "",
+      citation: "",
+      accessed: "",
+      notes: "",
+    };
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><span>Tytuł</span><input id="se_title" value="${esc(source.title || "")}"></div>
+        <div class="field"><span>Autor</span><input id="se_author" value="${esc(source.author || "")}"></div>
+        <div class="field"><span>Publikacja</span><input id="se_publication" value="${esc(source.publication || "")}"></div>
+        <div class="field"><span>Data</span><input id="se_date" value="${esc(source.date || "")}"></div>
+        <div class="field"><span>Dostęp</span><input id="se_accessed" value="${esc(source.accessed || "")}"></div>
+        <div class="field full"><span>URL</span><input id="se_url" value="${esc(source.url || "")}"></div>
+        <div class="field full"><span>Cytowanie</span><textarea id="se_citation" rows="3">${esc(source.citation || "")}</textarea></div>
+        <div class="field full"><span>Notatki</span><textarea id="se_notes" rows="3">${esc(source.notes || "")}</textarea></div>
+      </div>`;
+    openEditor(formShell(existing ? "Edytuj źródło" : "Nowe źródło", body, "Zapisz źródło"));
+    $("dialogSave").addEventListener("click", () => {
+      const title = textValue("se_title");
+      if (!title) {
+        window.alert("Tytuł źródła jest wymagany.");
+        return;
+      }
+      const updated = {
+        id: existing ? existing.id : uniqueId("s"),
+        title,
+        author: textValue("se_author"),
+        publication: textValue("se_publication"),
+        date: textValue("se_date"),
+        url: textValue("se_url"),
+        citation: $("se_citation").value,
+        accessed: textValue("se_accessed"),
+        notes: $("se_notes").value,
+      };
+      if (existing) {
+        Object.assign(existing, updated);
+      } else {
+        state.vault.index.sources.push(updated);
+        state.tab = "sources";
+        state.selectedSourceId = updated.id;
+        state.selectedPersonId = null;
+        state.selectedDossierId = null;
+      }
+      closeEditor();
+      afterEdit();
+    });
+  }
+
+  function openRelationEditor(relationId = null) {
+    const selectedId = state.selectedPersonId;
+    if (!selectedId) return;
+    const index = state.vault.index;
+    const existing = relationId ? index.relationships.find((item) => item.id === relationId) : null;
+    if (relationId && !existing) return;
+    let defaultType = "parent";
+    let defaultOther = "";
+    if (existing) {
+      if (existing.type === "spouse") {
+        defaultType = "spouse";
+        defaultOther = existing.personA === selectedId ? existing.personB : existing.personA;
+      } else if (existing.parent === selectedId) {
+        defaultType = "child";
+        defaultOther = existing.child;
+      } else {
+        defaultType = "parent";
+        defaultOther = existing.parent;
+      }
+    }
+    const others = Core.sortPeople(index.people).filter((person) => person.id !== selectedId);
+    if (!others.length) {
+      toast("Brak innych osób, z którymi można utworzyć relację.");
+      return;
+    }
+    const otherOptions = others.map((person) =>
+      `<option value="${esc(person.id)}"${person.id === defaultOther ? " selected" : ""}>${esc(person.displayName || "NN")}</option>`
+    ).join("");
+    const body = `
+      <div class="form-grid">
+        <div class="field"><span>Typ relacji</span><select id="re_type">
+          <option value="parent"${defaultType === "parent" ? " selected" : ""}>inna osoba jest rodzicem wybranej</option>
+          <option value="child"${defaultType === "child" ? " selected" : ""}>inna osoba jest dzieckiem wybranej</option>
+          <option value="spouse"${defaultType === "spouse" ? " selected" : ""}>małżonek / partner</option>
+        </select></div>
+        <div class="field"><span>Inna osoba</span><select id="re_other">${otherOptions}</select></div>
+        <div class="field" id="re_qualifier_field"><span>Kwalifikator (rodzic/dziecko)</span><select id="re_qualifier">${selectOptions(Object.keys(PARENT_PL), PARENT_PL, existing && existing.qualifier ? existing.qualifier : "unknown")}</select></div>
+        <div class="field hidden" id="re_status_field"><span>Status (małżonek)</span><select id="re_status">${selectOptions(Object.keys(SPOUSE_PL), SPOUSE_PL, existing && existing.status ? existing.status : "unknown")}</select></div>
+        <div class="field"><span>Pewność</span><select id="re_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, existing && existing.confidence ? existing.confidence : "unknown")}</select></div>
+        <div class="field full"><span>Notatki</span><textarea id="re_notes" rows="3">${esc(existing && existing.notes ? existing.notes : "")}</textarea></div>
+        <div class="field full"><span>Źródła</span>${sourceCheckboxes(existing && existing.sources ? existing.sources : [])}</div>
+      </div>`;
+    openEditor(formShell(existing ? "Edytuj relację" : "Nowa relacja", body, existing ? "Zapisz relację" : "Dodaj relację"));
+    const typeSelect = $("re_type");
+    const updateVisibility = () => {
+      const spouse = typeSelect.value === "spouse";
+      $("re_qualifier_field").classList.toggle("hidden", spouse);
+      $("re_status_field").classList.toggle("hidden", !spouse);
+    };
+    typeSelect.addEventListener("change", updateVisibility);
+    updateVisibility();
+    $("dialogSave").addEventListener("click", () => {
+      const type = textValue("re_type");
+      const otherId = textValue("re_other");
+      const relationship = {
+        id: existing ? existing.id : uniqueId("r"),
+        type: type === "spouse" ? "spouse" : "parent-child",
+        confidence: textValue("re_conf"),
+        notes: $("re_notes").value,
+        sources: checkedValues("sources"),
+      };
+      if (type === "spouse") {
+        relationship.personA = selectedId;
+        relationship.personB = otherId;
+        relationship.status = textValue("re_status");
+      } else if (type === "parent") {
+        relationship.parent = otherId;
+        relationship.child = selectedId;
+        relationship.qualifier = textValue("re_qualifier");
+      } else {
+        relationship.parent = selectedId;
+        relationship.child = otherId;
+        relationship.qualifier = textValue("re_qualifier");
+      }
+      const probe = clone(index);
+      if (existing) {
+        const position = probe.relationships.findIndex((item) => item.id === existing.id);
+        probe.relationships[position] = relationship;
+      } else {
+        probe.relationships.push(relationship);
+      }
+      const report = Core.validateIndex(probe, fileTexts(), state.vault.hashes);
+      if (!report.ok) {
+        window.alert(report.errors[0] || "Nieprawidłowa relacja.");
+        return;
+      }
+      if (existing) {
+        const position = index.relationships.findIndex((item) => item.id === existing.id);
+        index.relationships[position] = relationship;
+      } else {
+        index.relationships.push(relationship);
+      }
+      closeEditor();
+      afterEdit();
+    });
+  }
+
+  function openDossierEditor(dossierId) {
+    const existing = dossierId ? state.vault.maps.dossiers.get(dossierId) : null;
+    if (dossierId && !existing) return;
+    const dossier = existing || {
+      title: "",
+      kind: "biography",
+      subjectIds: [],
+      sources: [],
+      tags: [],
+      confidence: "unknown",
+      privacy: "private",
+    };
+    const existingEntry = existing ? state.vault.files.get(existing.file) : null;
+    const content = existingEntry ? existingEntry.text : "";
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><span>Tytuł</span><input id="de_title" value="${esc(dossier.title || "")}"></div>
+        <div class="field"><span>Typ dokumentu</span><select id="de_kind">${selectOptions(Object.keys(KIND_PL), KIND_PL, dossier.kind || "other")}</select></div>
+        <div class="field"><span>Pewność</span><select id="de_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, dossier.confidence || "unknown")}</select></div>
+        <div class="field"><span>Prywatność</span><select id="de_privacy">${selectOptions(Object.keys(PRIVACY_PL), PRIVACY_PL, dossier.privacy || "private")}</select></div>
+        <div class="field"><span>Tagi (przecinkami)</span><input id="de_tags" value="${esc((dossier.tags || []).join(", "))}"></div>
+        <div class="field full"><span>Osoby</span>${subjectCheckboxes(dossier.subjectIds || [])}</div>
+        <div class="field full"><span>Źródła</span>${sourceCheckboxes(dossier.sources || [])}</div>
+      </div>
+      <div class="doc-editor-grid">
+        <div class="field"><span>Treść Markdown</span><textarea id="de_content" class="code" spellcheck="false">${esc(content)}</textarea></div>
+        <div class="doc-editor-preview"><h3>Podgląd</h3><div id="de_preview" class="markdown"></div></div>
+      </div>`;
+    openEditor(formShell(existing ? "Edytuj dokument" : "Nowy dokument", body, "Zapisz dokument", true), true);
+    const updatePreview = () => {
+      $("de_preview").innerHTML = Core.renderMarkdown($("de_content").value);
+    };
+    $("de_content").addEventListener("input", updatePreview);
+    updatePreview();
+    $("dialogSave").addEventListener("click", async () => {
+      const title = textValue("de_title");
+      if (!title) {
+        window.alert("Tytuł dokumentu jest wymagany.");
+        return;
+      }
+      if (!window.crypto || !window.crypto.subtle) {
+        window.alert("Zapis dokumentu wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+        return;
+      }
+      const contentValue = $("de_content").value;
+      const bytes = new TextEncoder().encode(contentValue);
+      try {
+        const hash = await Core.sha256Hex(bytes);
+        const id = existing ? existing.id : uniqueId("d");
+        const file = `dossiers/${id}.md`;
+        const now = new Date().toISOString();
+        const metadata = {
+          ...(existing || {}),
+          id,
+          kind: textValue("de_kind"),
+          title,
+          subjectIds: checkedValues("subjects"),
+          file,
+          sources: checkedValues("sources"),
+          tags: splitComma(textValue("de_tags")),
+          confidence: textValue("de_conf"),
+          privacy: textValue("de_privacy"),
+          contentHash: hash,
+          sizeBytes: bytes.length,
+          createdAt: existing && existing.createdAt ? existing.createdAt : now,
+          updatedAt: now,
+        };
+        state.vault.files.set(file, { text: contentValue, bytes });
+        state.vault.hashes.set(file, hash);
+        if (existing) {
+          const position = state.vault.index.dossiers.findIndex((item) => item.id === id);
+          state.vault.index.dossiers[position] = metadata;
+        } else {
+          state.vault.index.dossiers.push(metadata);
+        }
+        state.tab = "documents";
+        state.selectedDossierId = id;
+        state.selectedPersonId = null;
+        state.selectedSourceId = null;
+        closeEditor();
+        afterEdit();
+      } catch (error) {
+        window.alert("Nie udało się zapisać dokumentu: " + error.message);
+      }
+    });
+  }
+
+  function downloadBytes(bytes, filename) {
+    const blob = new Blob([bytes], { type: "application/zip" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function writeFileToDirectory(directory, name, data) {
+    const fileHandle = await directory.getFileHandle(name, { create: true });
+    const writable = await fileHandle.createWritable();
+    try {
+      await writable.write(data);
+      await writable.close();
+    } catch (error) {
+      try {
+        if (typeof writable.abort === "function") await writable.abort();
+      } catch (abortError) {
+        // ignore rollback error of a failed write
+      }
+      throw error;
+    }
+  }
+
+  async function readOptionalBytes(directory, name) {
+    try {
+      const fileHandle = await directory.getFileHandle(name);
+      const file = await fileHandle.getFile();
+      return new Uint8Array(await file.arrayBuffer());
+    } catch (error) {
+      if (error.name === "NotFoundError") return null;
+      throw error;
+    }
+  }
+
+  function timestampToken() {
+    return `${new Date().toISOString().replace(/[-:.]/g, "")}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  async function pruneDirectory(directory, prefix, suffix, keep) {
+    const names = [];
+    for await (const entry of directory.values()) {
+      if (entry.kind === "file" && entry.name.startsWith(prefix) && entry.name.endsWith(suffix)) {
+        names.push(entry.name);
+      }
+    }
+    names.sort();
+    for (const name of names.slice(0, Math.max(0, names.length - keep))) {
+      try {
+        await directory.removeEntry(name);
+      } catch (error) {
+        // Pruning is housekeeping; keep the save result even if it fails.
+      }
+    }
+  }
+
+  async function backupIndex(root, currentBytes) {
+    const backups = await root.getDirectoryHandle("backups", { create: true });
+    const name = `family-vault.json.${timestampToken()}.bak`;
+    await writeFileToDirectory(backups, name, currentBytes);
+    await pruneDirectory(backups, "family-vault.json.", ".bak", 20);
+  }
+
+  async function backupDossier(root, dossierId, currentBytes) {
+    const backups = await root.getDirectoryHandle("backups", { create: true });
+    const dossierBackups = await backups.getDirectoryHandle("dossiers", { create: true });
+    const name = `${dossierId}.${timestampToken()}.md`;
+    await writeFileToDirectory(dossierBackups, name, currentBytes);
+    await pruneDirectory(dossierBackups, `${dossierId}.`, ".md", 5);
+  }
+
+  async function saveToDirectory() {
+    const root = state.vault.handle;
+    if (!root) throw new Error("Brak uchwytu katalogu.");
+    const currentBytes = await readOptionalBytes(root, "family-vault.json");
+    if (!currentBytes) throw new Error("Brak pliku family-vault.json w katalogu vaulta.");
+    let currentIndex;
+    try {
+      currentIndex = Core.normalizeIndex(JSON.parse(Core.decodeUtf8(currentBytes)));
+    } catch (error) {
+      throw new Error("Nie można odczytać aktualnego indeksu: " + error.message);
+    }
+    if (currentIndex.revision !== state.vault.index.revision) {
+      throw new Error(
+        `Konflikt rewizji: plik family-vault.json ma rewizję ${currentIndex.revision}, ` +
+        `a ta karta pracuje na rewizji ${state.vault.index.revision}. Odrzuć zmiany i otwórz vault ponownie.`
+      );
+    }
+    const report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
+    if (!report.ok) throw new Error("Baza nie przechodzi walidacji: " + (report.errors[0] || "błąd"));
+
+    const dossiersDirectory = await root.getDirectoryHandle("dossiers");
+    const changes = [];
+    for (const [path, entry] of state.vault.files) {
+      const baseText = state.vault.baseFiles.get(path);
+      if (baseText === entry.text) continue;
+      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) {
+        throw new Error("Nieobsługiwana ścieżka pliku: " + path);
+      }
+      const fileName = path.slice("dossiers/".length);
+      if (!/^[^/]+\.md$/.test(fileName)) {
+        throw new Error("Niebezpieczna nazwa pliku: " + fileName);
+      }
+      const current = await readOptionalBytes(dossiersDirectory, fileName);
+      if (baseText === undefined) {
+        if (current !== null) throw new Error(`Konflikt: plik ${fileName} już istnieje w katalogu dossiers/.`);
+        changes.push({ path, fileName, entry, isNew: true, old: null });
+      } else {
+        if (current === null) throw new Error(`Brak pliku ${fileName} w katalogu dossiers/.`);
+        const baseHash = state.vault.baseHashes.get(path);
+        if (!baseHash) throw new Error("Brak sumy kontrolnej pliku do wykrycia konfliktu.");
+        const actualHash = await Core.sha256Hex(current);
+        if (actualHash !== baseHash) {
+          throw new Error(`Konflikt: plik ${fileName} został zmieniony poza aplikacją.`);
+        }
+        changes.push({ path, fileName, entry, isNew: false, old: current });
+      }
+    }
+
+    const updatedAt = new Date().toISOString();
+    const newIndex = clone(state.vault.index);
+    newIndex.revision = state.vault.index.revision + 1;
+    newIndex.meta.updatedAt = updatedAt;
+    for (const change of changes) {
+      const metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
+      if (!metadata) throw new Error("Brak metadanych dokumentu dla " + change.path);
+      const bytes = change.entry.bytes || new TextEncoder().encode(change.entry.text);
+      let hash = state.vault.hashes.get(change.path);
+      if (!hash) {
+        hash = await Core.sha256Hex(bytes);
+        state.vault.hashes.set(change.path, hash);
+      }
+      metadata.contentHash = hash;
+      metadata.sizeBytes = bytes.length;
+      metadata.updatedAt = updatedAt;
+    }
+    const newReport = Core.validateIndex(newIndex, fileTexts(), state.vault.hashes);
+    if (!newReport.ok) throw new Error("Nowa wersja nie przechodzi walidacji: " + (newReport.errors[0] || "błąd"));
+
+    await backupIndex(root, currentBytes);
+    for (const change of changes) {
+      if (!change.old) continue;
+      const metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
+      await backupDossier(root, metadata.id, change.old);
+    }
+
+    const written = [];
+    try {
+      for (const change of changes) {
+        await writeFileToDirectory(
+          dossiersDirectory,
+          change.fileName,
+          change.entry.bytes || new TextEncoder().encode(change.entry.text)
+        );
+        written.push(change);
+      }
+      await writeFileToDirectory(root, "family-vault.json", JSON.stringify(newIndex, null, 2) + "\n");
+    } catch (error) {
+      for (const change of written.reverse()) {
+        try {
+          if (change.isNew) await dossiersDirectory.removeEntry(change.fileName);
+          else if (change.old) await writeFileToDirectory(dossiersDirectory, change.fileName, change.old);
+        } catch (rollbackError) {
+          console.error("Nie udało się cofnąć zapisu pliku", rollbackError);
+        }
+      }
+      throw error;
+    }
+
+    state.vault.index = newIndex;
+    state.vault.maps = buildMaps(newIndex);
+    state.vault.report = newReport;
+    state.vault.baseIndex = clone(newIndex);
+    state.vault.baseFiles = new Map([...state.vault.files].map(([path, entry]) => [path, entry.text]));
+    state.vault.baseHashes = new Map(state.vault.hashes);
+    state.dirty = false;
+    render();
+    toast("Zapisano vault.");
+  }
+
+  async function exportZip() {
+    const report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
+    if (!report.ok) throw new Error("Baza nie przechodzi walidacji: " + (report.errors[0] || "błąd"));
+    const updatedAt = new Date().toISOString();
+    const newIndex = clone(state.vault.index);
+    newIndex.revision = state.vault.index.revision + 1;
+    newIndex.meta.updatedAt = updatedAt;
+    for (const dossier of newIndex.dossiers) {
+      const entry = state.vault.files.get(dossier.file);
+      if (!entry) throw new Error("Brak treści dokumentu: " + dossier.file);
+      const bytes = entry.bytes || new TextEncoder().encode(entry.text);
+      dossier.sizeBytes = bytes.length;
+      const hash = state.vault.hashes.get(dossier.file);
+      if (hash) dossier.contentHash = hash;
+    }
+    const newReport = Core.validateIndex(newIndex, fileTexts(), state.vault.hashes);
+    if (!newReport.ok) throw new Error("Nowa wersja nie przechodzi walidacji: " + (newReport.errors[0] || "błąd"));
+    const encoder = new TextEncoder();
+    const entries = new Map();
+    entries.set("family-vault.json", encoder.encode(JSON.stringify(newIndex, null, 2) + "\n"));
+    for (const [path, entry] of state.vault.files) {
+      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) continue;
+      entries.set(path, entry.bytes || encoder.encode(entry.text));
+    }
+    const archive = Core.writeZip(entries);
+    const filename = state.vault.name && state.vault.name.endsWith(".zip")
+      ? state.vault.name
+      : "family-vault.zip";
+    downloadBytes(archive, filename);
+    state.vault.index = newIndex;
+    state.vault.maps = buildMaps(newIndex);
+    state.vault.report = newReport;
+    state.vault.baseIndex = clone(newIndex);
+    state.vault.baseFiles = new Map([...state.vault.files].map(([path, entry]) => [path, entry.text]));
+    state.vault.baseHashes = new Map(state.vault.hashes);
+    state.dirty = false;
+    render();
+    toast("Pobrano nowy ZIP. Zastąp nim plik źródłowy.");
+  }
+
+  async function saveVault() {
+    if (!state.vault) return;
+    if (saving) return;
+    if (!state.dirty) {
+      toast("Brak zmian do zapisania.");
+      return;
+    }
+    saving = true;
+    $("btnSave").disabled = true;
+    try {
+      if (state.vault.handle) await saveToDirectory();
+      else await exportZip();
+    } catch (error) {
+      window.alert("Nie udało się zapisać: " + error.message);
+    } finally {
+      saving = false;
+      if (state.vault) render();
     }
   }
 
@@ -556,9 +1463,10 @@
     const dossiers = [...maps.dossiers.values()].sort((a, b) =>
       String(a.title || "").localeCompare(String(b.title || ""), "pl")
     );
+    const newDossierButton = '<button type="button" class="small primary" data-action="new-dossier">+ Nowy dokument</button>';
     if (!state.selectedDossierId) {
       if (!dossiers.length) {
-        return '<div class="empty"><strong>Brak dokumentów</strong>Vault nie zawiera jeszcze dokumentów Markdown.</div>';
+        return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2>${newDossierButton}</div><div class="empty"><strong>Brak dokumentów</strong>Vault nie zawiera jeszcze dokumentów Markdown.</div></div>`;
       }
       const items = dossiers.map((dossier) => `
         <button type="button" class="doc-item" data-dossier-id="${esc(dossier.id)}">
@@ -566,7 +1474,7 @@
           <span class="doc-meta">${esc(KIND_PL[dossier.kind] || dossier.kind)} · ${esc(subjectNames(dossier))} · ${esc(PRIVACY_PL[dossier.privacy] || dossier.privacy)}</span>
           ${(dossier.tags || []).length ? `<span class="tags">${dossier.tags.map((tag) => `<span class="tag">${esc(tag)}</span>`).join("")}</span>` : ""}
         </button>`).join("");
-      return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2><span class="muted">${dossiers.length} dokumentów</span></div><div class="doc-list">${items}</div></div>`;
+      return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2><span class="muted">${dossiers.length} dokumentów</span>${newDossierButton}</div><div class="doc-list">${items}</div></div>`;
     }
     const dossier = maps.dossiers.get(state.selectedDossierId);
     if (!dossier) {
@@ -589,6 +1497,7 @@
           <h2>${esc(dossier.title)}</h2>
           <div class="doc-meta">${subjects ? `Osoby: ${subjects}` : "Bez powiązanych osób"}</div>
           ${tags}
+          <div class="inline-actions"><button type="button" class="small" data-action="edit-dossier" data-dossier-id="${esc(dossier.id)}">Edytuj dokument</button></div>
         </header>
         <div class="markdown">${content}</div>
       </article>`;
@@ -598,15 +1507,16 @@
     const sources = [...state.vault.maps.sources.values()].sort((a, b) =>
       String(a.title || "").localeCompare(String(b.title || ""), "pl")
     );
+    const newSourceButton = '<button type="button" class="small primary" data-action="new-source">+ Nowe źródło</button>';
     if (!sources.length) {
-      return '<div class="empty"><strong>Brak źródeł</strong>Vault nie zawiera jeszcze źródeł.</div>';
+      return `<div class="panel"><div class="panel-head"><h2>Źródła</h2>${newSourceButton}</div><div class="empty"><strong>Brak źródeł</strong>Vault nie zawiera jeszcze źródeł.</div></div>`;
     }
     const items = sources.map((source) => `
       <button type="button" class="source-item${source.id === state.selectedSourceId ? " active" : ""}" data-source-id="${esc(source.id)}">
         <span class="source-title">${esc(source.title || "(bez tytułu)")}</span>
         <span class="source-meta">${esc([source.author, source.date].filter(Boolean).join(" · ") || "brak autora i daty")}</span>
       </button>`).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} źródeł</span></div><div class="source-list">${items}</div></div>`;
+    return `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} źródeł</span>${newSourceButton}</div><div class="source-list">${items}</div></div>`;
   }
 
   function renderValidationView() {
@@ -703,6 +1613,7 @@
     const parents = index.relationships
       .filter((relationship) => relationship.type === "parent-child" && relationship.child === personId)
       .map((relationship) => ({
+        relationship,
         person: maps.people.get(relationship.parent),
         label: PARENT_PL[relationship.qualifier] || relationship.qualifier,
       }))
@@ -710,6 +1621,7 @@
     const children = index.relationships
       .filter((relationship) => relationship.type === "parent-child" && relationship.parent === personId)
       .map((relationship) => ({
+        relationship,
         person: maps.people.get(relationship.child),
         label: PARENT_PL[relationship.qualifier] || relationship.qualifier,
       }))
@@ -719,6 +1631,7 @@
       .map((relationship) => {
         const otherId = relationship.personA === personId ? relationship.personB : relationship.personA;
         return {
+          relationship,
           person: maps.people.get(otherId),
           label: SPOUSE_PL[relationship.status] || relationship.status,
         };
@@ -726,7 +1639,7 @@
       .filter((row) => row.person);
     const relationRows = (rows) =>
       rows.length
-        ? rows.map((row) => `<div class="relation-row"><button type="button" class="link-button" data-person-id="${esc(row.person.id)}">${esc(row.person.displayName || "NN")}</button><span class="muted">${esc(row.label)}</span></div>`).join("")
+        ? rows.map((row) => `<div class="relation-row"><button type="button" class="link-button" data-person-id="${esc(row.person.id)}">${esc(row.person.displayName || "NN")}</button><span class="muted">${esc(row.label)}</span><span class="relation-actions"><button type="button" data-action="edit-relation" data-relation-id="${esc(row.relationship.id)}">Edytuj</button><button type="button" data-action="delete-relation" data-relation-id="${esc(row.relationship.id)}">Usuń</button></span></div>`).join("")
         : '<span class="muted">Brak.</span>';
     const relations = (parents.length || children.length || spouses.length)
       ? `<section class="inspector-section"><h3>Relacje</h3>
@@ -745,7 +1658,13 @@
     const eventHtml = events.length
       ? events.map((event) => `
           <div class="event">
-            <div class="event-date">${esc(Core.formatEventDate(event.date))}</div>
+            <div class="event-topline">
+              <div class="event-date">${esc(Core.formatEventDate(event.date))}</div>
+              <span class="event-actions">
+                <button type="button" data-action="edit-event" data-event-id="${esc(event.id)}">Edytuj</button>
+                <button type="button" data-action="delete-event" data-event-id="${esc(event.id)}">Usuń</button>
+              </span>
+            </div>
             <span class="event-title">${esc(event.title || EVENT_PL[event.type] || event.type)}</span>
             ${event.place ? `<div class="event-description">${esc(event.place)}</div>` : ""}
             ${event.description ? `<div class="event-description">${esc(event.description)}</div>` : ""}
@@ -768,6 +1687,12 @@
       <div class="chips">
         <span class="chip"><span class="conf conf-${esc(person.confidence)}"></span>${esc(CONF_PL[person.confidence] || person.confidence)}</span>
         <span class="chip">${esc(SEX_PL[person.sex] || person.sex)}</span>
+      </div>
+      <div class="inline-actions">
+        <button type="button" class="small primary" data-action="edit-person">Edytuj osobę</button>
+        <button type="button" class="small danger" data-action="delete-person">Usuń osobę</button>
+        <button type="button" class="small" data-action="new-relation">Dodaj relację</button>
+        <button type="button" class="small" data-action="new-event">Dodaj wydarzenie</button>
       </div>
       ${altNames}
       <section class="inspector-section">
@@ -807,6 +1732,9 @@
         <span class="chip"><span class="conf conf-${esc(dossier.confidence)}"></span>${esc(CONF_PL[dossier.confidence] || dossier.confidence)}</span>
         <span class="chip">${esc(PRIVACY_PL[dossier.privacy] || dossier.privacy)}</span>
       </div>
+      <div class="inline-actions">
+        <button type="button" class="small primary" data-action="edit-dossier" data-dossier-id="${esc(dossier.id)}">Edytuj dokument</button>
+      </div>
       ${tags}
       <section class="inspector-section"><h3>Osoby</h3>${subjects}</section>
       <section class="inspector-section"><h3>Źródła</h3>${sources}</section>
@@ -842,6 +1770,10 @@
     return `
       <div class="eyebrow">Źródło</div>
       <h2 class="inspector-title">${esc(source.title || "(bez tytułu)")}</h2>
+      <div class="inline-actions">
+        <button type="button" class="small primary" data-action="edit-source" data-source-id="${esc(source.id)}">Edytuj źródło</button>
+        <button type="button" class="small danger" data-action="delete-source" data-source-id="${esc(source.id)}">Usuń źródło</button>
+      </div>
       <dl class="facts">
         <dt>Autor</dt><dd>${source.author ? esc(source.author) : "—"}</dd>
         <dt>Publikacja</dt><dd>${source.publication ? esc(source.publication) : "—"}</dd>

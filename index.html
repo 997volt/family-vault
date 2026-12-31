@@ -5,29 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src data: blob:; connect-src 'none'; font-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
-  <title>Family Vault — czytnik</title>
+  <title>Family Vault — edytor</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Family Vault <span class="version">0.2.0</span></div>
-    <span class="badge read-only">tylko odczyt</span>
+    <div class="brand">Family Vault <span class="version">0.3.0</span></div>
+    <span class="badge read-only">lokalna edycja</span>
+    <span id="dirtyBadge" class="badge dirty hidden">niezapisane zmiany</span>
     <span id="sourceBadge" class="badge source hidden"></span>
     <span class="privacy">● dane lokalne · brak sieci</span>
     <div class="actions">
       <button id="btnOpenDir" class="primary" type="button">Otwórz katalog</button>
       <button id="btnOpenZip" type="button">Otwórz ZIP</button>
+      <button id="btnSave" class="primary hidden" type="button">Zapisz</button>
       <button id="btnClose" class="hidden" type="button">Zamknij</button>
     </div>
   </header>
 
   <main id="startScreen" class="start-screen">
     <section class="start-card">
-      <div class="eyebrow">Family Vault · Faza 2</div>
-      <h1>Prywatny czytnik drzewa genealogicznego</h1>
+      <div class="eyebrow">Family Vault · Faza 3</div>
+      <h1>Prywatny edytor drzewa genealogicznego</h1>
       <p>
-        Otwórz prywatny katalog vaulta albo archiwum ZIP. Aplikacja niczego nie zapisuje,
-        nie łączy się z siecią i nie wysyła danych poza ten komputer.
+        Otwórz prywatny katalog vaulta albo archiwum ZIP. Możesz edytować osoby, relacje,
+        wydarzenia, źródła i dokumenty. W trybie katalogu zmiany zapisujesz przyciskiem
+        <strong>Zapisz</strong>; w trybie ZIP eksportujesz nowy plik. Aplikacja nie łączy
+        się z siecią i nie wysyła danych poza ten komputer.
       </p>
       <div class="start-actions">
         <button id="btnStartDir" class="primary" type="button">Otwórz katalog vaulta</button>
@@ -35,10 +39,10 @@
         <button id="btnStartFolder" type="button">Wybierz katalog (fallback)</button>
       </div>
       <ul class="hints">
-        <li>Chrome/Edge: bezpośredni odczyt katalogu przez File System Access API.</li>
-        <li>Firefox/Safari albo brak dostępu: wybór katalogu przez folder lub archiwum ZIP.</li>
+        <li>Chrome/Edge: odczyt i zapis katalogu przez File System Access API.</li>
+        <li>Firefox/Safari albo brak dostępu: wybór katalogu przez folder lub archiwum ZIP; edycja w pamięci i eksport ZIP.</li>
         <li>Vault zawiera <code>family-vault.json</code> oraz katalog <code>dossiers/</code> z plikami <code>.md</code>.</li>
-        <li>Tryb tylko do odczytu: dane nie są modyfikowane ani zapisywane w przeglądarce.</li>
+        <li>Tryb katalogu zapisuje zmiany dopiero po kliknięciu <strong>Zapisz</strong>; brak zapisu w <code>localStorage</code>.</li>
       </ul>
       <p id="startError" class="error hidden" role="alert"></p>
     </section>
@@ -50,6 +54,7 @@
         <input id="personSearch" type="search" placeholder="Szukaj osób..." aria-label="Szukaj osób">
       </div>
       <div id="peopleList" class="people-list"></div>
+      <button id="btnNewPerson" class="primary" type="button">+ Nowa osoba</button>
       <div id="stats" class="stats"></div>
     </aside>
 
@@ -76,6 +81,8 @@
 
     <aside id="inspector" class="inspector" aria-live="polite"></aside>
   </div>
+
+  <dialog id="editorDialog" class="editor-dialog" aria-label="Edytor"></dialog>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
