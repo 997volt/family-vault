@@ -22,9 +22,17 @@ Testy, dokumentacja i przykłady używają wyłącznie:
 
 ## 2. Etap repozytorium
 
-Na tym etapie repozytorium zawiera **wyłącznie plan**. Nie dodawaj kodu aplikacji, dopóki plan nie zostanie zatwierdzony i otwarte pytania z [docs/11-open-questions.md](docs/11-open-questions.md) nie zostaną rozstrzygnięte.
+Faza 1 (fundament danych) jest zaimplementowana w `family_vault/`. UI w przeglądarce nie jest jeszcze częścią repozytorium.
 
-Zmiana planu powinna:
+Zasady:
+
+- kod i testy nie mogą zawierać danych użytkownika,
+- nowe funkcje wymagają testów z danymi syntetycznymi,
+- zmiany schematu wymagają aktualizacji planu i testów migracji,
+- CLI/MCP w Fazie 1 pozostają tylko do odczytu,
+- nie dodawaj połączeń sieciowych ani zewnętrznych zależności bez decyzji.
+
+Zmiana planu lub kodu powinna:
 
 - być spójna z ADR-ami,
 - aktualizować odpowiednie dokumenty,

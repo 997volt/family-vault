@@ -1,5 +1,15 @@
 # Testy i kryteria akceptacji
 
+## Stan Phase 1
+
+Testy Fazy 1 są w `tests/` i używają wyłącznie danych syntetycznych:
+
+```bash
+python3 -m unittest discover -s tests -t . -v
+```
+
+Zakres: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt). Testy UI i zapisu przez MCP należą do późniejszych faz.
+
 ## 1. Zasady testowania
 
 - Testy używają wyłącznie danych syntetycznych.

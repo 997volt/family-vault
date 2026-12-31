@@ -2,10 +2,13 @@
 
 ## Status
 
-- **Faza 0 — plan:** ten repository. Brak kodu aplikacji.
-- Celem tego etapu jest domknięcie projektu przed implementacją.
+- **Faza 0 — plan:** zakończona.
+- **Faza 1 — fundament danych:** zakończona. Kod w `family_vault/`, testy w `tests/`.
+- **Następna:** Faza 2 — UI tylko do odczytu.
 
-## Faza 1 — fundament danych
+## Faza 1 — fundament danych (zakończona)
+
+> Zrealizowane: schemat v2, walidacja, magazyn wariantu B, rewizje, backupy, migracja, CLI/MCP read-only i testy syntetyczne.
 
 Zakres:
 

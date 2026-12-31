@@ -337,7 +337,7 @@ Nie ma wymogu, aby każdy fakt z dokumentu był odwzorowany w `events`; dokument
       "tags": [],
       "confidence": "unknown",
       "privacy": "private",
-      "contentHash": "sha256:...",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "sizeBytes": 0,
       "createdAt": "2000-01-01T00:00:00+00:00",
       "updatedAt": "2000-01-01T00:00:00+00:00"

@@ -1,5 +1,7 @@
 # Dostęp agentów AI — MCP i CLI
 
+> **Stan Phase 1:** zaimplementowane są tylko narzędzia odczytu oraz CLI/MCP bez zapisu. Sekcja o narzędziach zapisu opisuje interfejs docelowy (Faza 4). `--read-only` jest akceptowane dla zgodności.
+
 ## 1. Zasady
 
 1. **Agent to lokalny klient.** Nie ma zdalnego API, chmury ani połączeń sieciowych.
@@ -46,14 +48,14 @@ Przykładowa konfiguracja klienta MCP (ścieżki są placeholderami):
 - `--vault <dir>` jest wymagane.
 - `--read-only` blokuje wszystkie operacje zapisu.
 
-Przykłady (placeholder):
+Przykłady (placeholder, uruchamiane z katalogu repozytorium):
 
 ```text
-family-vault --vault /path/to/private-vault list
-family-vault --vault /path/to/private-vault search "fraza"
-family-vault --vault /path/to/private-vault get p_...
-family-vault --vault /path/to/private-vault validate
-family-vault --vault /path/to/private-vault export-document d_... --out document.md
+python3 -m family_vault --vault /path/to/private-vault list
+python3 -m family_vault --vault /path/to/private-vault search "fraza"
+python3 -m family_vault --vault /path/to/private-vault get p_...
+python3 -m family_vault --vault /path/to/private-vault validate
+python3 -m family_vault --vault /path/to/private-vault document d_...
 ```
 
 ## 3. Narzędzia MCP
@@ -74,9 +76,9 @@ family-vault --vault /path/to/private-vault export-document d_... --out document
 | `search_dossiers` | Wyszukiwanie w tytułach i treści dokumentów. |
 | `validate_vault` | Raport błędów i ostrzeżeń. |
 | `search_all` | Wyszukiwanie osób, wydarzeń, źródeł i dokumentów. |
-| `export_document` | Zwraca treść dokumentu (lub zapisuje plik, jeśli narzędzie ma taką opcję). |
+| `export_document` | Planowane później: zwraca treść dokumentu lub eksportuje plik. |
 
-### 3.2. Zapis (tylko bez `--read-only`)
+### 3.2. Zapis (planowany, Faza 4)
 
 | Narzędzie | Opis |
 |---|---|

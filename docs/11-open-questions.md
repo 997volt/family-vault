@@ -78,7 +78,7 @@ Poniższe kwestie nie blokują spisania planu, ale powinny zostać rozstrzygnię
 | Pytanie | Propozycja domyślna |
 |---|---|
 | Jaka licencja? | Do ustalenia. |
-| Czy repozytorium może być publiczne? | Tak, jeśli zawiera wyłącznie plan/kod i zero danych. Obecnie prywatne. |
+| Czy repozytorium może być publiczne? | Tak, jeśli zawiera wyłącznie plan/kod i zero danych. Repozytorium jest publiczne. |
 | Czy w repo mogą być syntetyczne fixture'y? | Tak, wyraźnie oznaczone. |
 | Czy dokumentacja ma być po polsku? | Tak; kod i identyfikatory po angielsku. |
 | Czy używać Conventional Commits? | Tak. |

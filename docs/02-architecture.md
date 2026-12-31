@@ -149,27 +149,26 @@ Docelowo: prosty mechanizm „reload / overwrite / save as copy” zamiast ciche
 - **Brak danych w repozytorium** — patrz [ADR 0004](decisions/0004-no-personal-data-in-repository.md).
 - **Brak szyfrowania aplikacji** — patrz [ADR 0003](decisions/0003-no-encryption-for-now.md).
 
-## 8. Struktura przyszłego kodu (plan)
+## 8. Struktura kodu (Faza 1)
 
-To repozytorium nie zawiera kodu. Docelowo planowane są:
+Faza 1 implementuje pakiet Python i testy:
 
 ```text
-app/
-  index.html
-  assets/
-  js/
-  css/
-tools/
-  family_vault/
-    schema/
-    filesystem/
-    validation/
-    mcp/
-    cli/
-tests/
-  fixtures/          # wyłącznie dane syntetyczne
-docs/                # ten plan
+family_vault/
+  __init__.py
+  schema.py          # schemat v2, normalizacja, hashe, identyfikatory
+  validation.py      # walidacja semantyczna i plików
+  storage.py         # vault: odczyt, zapis, rewizje, backupy, migracja
+  migration.py       # migracja legacy -> wariant B + CLI administracyjne
+  cli.py             # CLI tylko do odczytu
+  mcp.py             # MCP tylko do odczytu (stdio)
+  __main__.py        # python3 -m family_vault
+family_vault_mcp.py  # samodzielny launcher MCP
+tests/               # testy z danymi syntetycznymi
+docs/                # plan i decyzje
+app/                 # UI w przeglądarce — kolejna faza
 ```
 
-- UI i narzędzia Python muszą mieć zgodne reguły walidacji; nie mogą powstać dwie różne definicje schematu.
-- Wspólny schemat będzie wersjonowany; migracje będą jawne.
+- CLI/MCP korzystają z tej samej warstwy walidacji co zapis w `storage.py`.
+- Schemat jest wersjonowany; migracja jest jawna i nie modyfikuje pliku źródłowego.
+- UI w przeglądarce nie jest jeszcze zaimplementowane.
