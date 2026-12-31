@@ -1,0 +1,94 @@
+# Otwarte pytania
+
+Poniższe kwestie nie blokują spisania planu, ale powinny zostać rozstrzygnięte przed lub w trakcie implementacji. Dla każdej podano propozycję domyślną.
+
+## 1. Pliki i zapis
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Czy UI ma pamiętać uchwyt katalogu między sesjami? | Nie. Użytkownik wybiera katalog ponownie. |
+| Czy zapis dokumentu ma być automatyczny? | Nie. Jawny przycisk „Zapisz dokument”; wskaźnik zmian. |
+| Co przy konflikcie rewizji? | Błąd, ponowne wczytanie, brak automatycznego scalania. |
+| Czy przy każdym zapisie dokumentu robić kopię? | Tak, z ograniczoną retencją (do ustalenia). |
+| Ile wersji backupu trzymać? | Np. 20 dla indeksu i 5 dla dokumentu; konfigurowalne. |
+| Czy usuwanie dokumentu ma usuwać plik `.md`? | Domyślnie przenieść do `backups/` lub potwierdzić trwałe usunięcie. |
+| Czarny ekran: pamiętać otwarty vault? | Nie; brak stanu w przeglądarce. |
+
+## 2. Format i schemat
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Czy front matter w plikach Markdown? | Nie. Metadane tylko w indeksie. |
+| Czy `kind` dokumentu ma być zamkniętą listą? | Tak na start: biography, research, document, interview, other. |
+| Czy `events` mają obejmować urodziny/śmierć? | Nie, te są na osobie; `events` to pozostała chronologia. |
+| Czy relacja małżeńska ma mieć daty? | Później; opcjonalne `start`, `end`. |
+| Czy źródła mają mieć lokalne pliki? | Później; `file` w `sources` lub media. |
+| Czy pytania badawcze i hipotezy mają być strukturalne? | Później; na start sekcje w dokumencie `research`. |
+| Czy dodać `privacy` do osób i wydarzeń? | Opcjonalnie; na start `privacy` na dokumentach i mediach. |
+
+## 3. Podgląd Markdown
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Jaki zakres Markdown? | Nagłówki, akapity, listy, pogrubienie, kursywa, kod inline, linki, cytaty, tabele (opcjonalnie). |
+| Czy obsługiwać surowy HTML? | Nie. Tylko bezpieczny podzbiór Markdown. |
+| Jak renderować `[[s_...]]`? | Jako numerowany odnośnik do źródła; brak źródła → widoczny tekst. |
+| Czy linki otwierać w nowej karcie? | Tak, po kliknięciu, z `rel="noopener noreferrer"`. |
+
+## 4. Adresowanie źródeł
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Czy źródło ma być identyfikowane przez ID? | Tak, `s_...`. |
+| Czy dopuszczać cytowania `[[s_...]]` w Markdown? | Tak; opcjonalnie. |
+| Czy auto-import linków tworzy źródła? | Nie automatycznie; propozycja z potwierdzeniem. |
+| Czy źródło może być usunięte, gdy jest cytowane? | Tak, z potwierdzeniem i odpięciem. |
+
+## 5. Agenci AI
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Czy domyślny tryb MCP to read-only? | Tak. |
+| Czy agent ma widzieć treść dokumentów? | Tak, przez `get_dossier`, jeśli użytkownik dał dostęp. |
+| Czy agent ma widzieć wszystkie dokumenty? | Tak w prostym modelu; później filtry `privacy`. |
+| Czy zapis agenta wymaga dodatkowego potwierdzenia? | Tryb zapisu + ewentualna flaga dla operacji destrukcyjnych. |
+| Czy prowadzić audyt? | Opcjonalny, lokalny; domyślnie wyłączony. |
+| Czy agent może importować pliki z dowolnej ścieżki? | Nie; tylko kontrolowany import z wybranego pliku. |
+
+## 6. Przeglądarki i fallback
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Czy wspierać Firefox/Safari bezpośrednio? | Tylko przez ZIP; bezpośredni zapis katalogu w Chromium/Edge. |
+| Czy tworzyć rozszerzenie przeglądarki? | Nie. |
+| Czy używać lokalnego serwera dla Firefoksa? | Nie; to sprzeczne z decyzją o braku serwera. |
+| Czy ZIP ma być tylko transportem czy podstawowym magazynem? | Transportem. |
+
+## 7. Migracja i import
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Czy migrować stary JSON automatycznie? | Tylko na kopii i po potwierdzeniu. |
+| Czy importować istniejące pliki Markdown? | Tak, przez jawny import z metadanymi. |
+| Czy importować GEDCOM w MVP? | Nie; później. |
+| Czy importować drzewo z Markdown/JSON? | Poza zakresem; wymaga mapowania. |
+
+## 8. Repozytorium
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Jaka licencja? | Do ustalenia. |
+| Czy repozytorium może być publiczne? | Tak, jeśli zawiera wyłącznie plan/kod i zero danych. Obecnie prywatne. |
+| Czy w repo mogą być syntetyczne fixture'y? | Tak, wyraźnie oznaczone. |
+| Czy dokumentacja ma być po polsku? | Tak; kod i identyfikatory po angielsku. |
+| Czy używać Conventional Commits? | Tak. |
+
+## 9. Zakres pierwszej implementacji
+
+Do potwierdzenia:
+
+- czy UI ma obsługiwać wiele korzeni drzewa od razu,
+- czy w pierwszej wersji wyszukiwanie ma obejmować treść dokumentów (czy tylko tytuły),
+- czy media wchodzą w zakres MVP (propozycja: nie),
+- czy audyt agentów wchodzi w zakres MVP (propozycja: nie),
+- czy eksport ZIP jest wymagany w MVP (propozycja: tak, jako fallback i backup).

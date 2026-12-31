@@ -1,0 +1,127 @@
+# Roadmap
+
+## Status
+
+- **Faza 0 — plan:** ten repository. Brak kodu aplikacji.
+- Celem tego etapu jest domknięcie projektu przed implementacją.
+
+## Faza 1 — fundament danych
+
+Zakres:
+
+- wspólny schemat `family-vault/2`,
+- walidator (osoby, relacje, wydarzenia, źródła, dokumenty, ścieżki),
+- odczyt/zapis indeksu,
+- odczyt/zapis `dossiers/*.md`,
+- hash/rozmiar/rewizja,
+- kopie zapasowe,
+- migracja z modelu jednoplikowego,
+- CLI tylko do odczytu + `validate`.
+
+Kryteria wyjścia:
+
+- testy walidacji i wariantu B przechodzą,
+- uszkodzony vault nie jest zapisywany,
+- ścieżki poza `dossiers/` są odrzucane,
+- testy prywatności przechodzą.
+
+## Faza 2 — UI tylko do odczytu
+
+Zakres:
+
+- ekran startowy: otwórz vault / ZIP,
+- drzewo potomków,
+- lista osób i wyszukiwanie,
+- inspektor osoby (fakty),
+- chronologia wydarzeń,
+- podgląd dokumentów Markdown,
+- źródła,
+- raport walidacji.
+
+Kryteria wyjścia:
+
+- brak żądań sieciowych,
+- brak zapisu danych w przeglądarce,
+- wczytywanie treści dokumentów z plików,
+- czytelne błędy dla brakujących plików i złego schematu.
+
+## Faza 3 — edycja i bezpieczeństwo zapisu
+
+Zakres:
+
+- edycja osób, relacji, wydarzeń, źródeł,
+- edytor dokumentów Markdown + podgląd,
+- zapis treści + metadanych,
+- rewizja i konflikty,
+- kopie zapasowe,
+- obsługa osieroconych plików,
+- tryb ZIP dla przeglądarek bez File System Access API.
+
+Kryteria wyjścia:
+
+- konflikt rewizji nie nadpisuje danych,
+- hash/rozmiar aktualizowane,
+- użytkownik widzi niezapisane zmiany,
+- błąd zapisu nie zostawia połowy operacji (lub jest jasno raportowany).
+
+## Faza 4 — MCP i CLI dla agentów
+
+Zakres:
+
+- MCP po stdio,
+- narzędzia odczytu,
+- narzędzia zapisu za `--read-only`/bez flagi,
+- CLI z tym samym zestawem operacji,
+- walidacja granic vaulta,
+- obsługa konfliktów,
+- opcjonalny lokalny audyt.
+
+Kryteria wyjścia:
+
+- read-only nie widzi/nie pozwala na zapis,
+- brak dostępu poza vault,
+- testy MCP/CLI,
+- dokumentacja konfiguracji klienta.
+
+## Faza 5 — import, eksport, wyszukiwanie
+
+Zakres:
+
+- import istniejących plików Markdown,
+- eksport/import ZIP,
+- wyszukiwanie pełnotekstowe,
+- import/eksport indeksu,
+- raporty błędów.
+
+Kryteria wyjścia:
+
+- round-trip ZIP bez utraty danych,
+- import nie nadpisuje bez potwierdzenia,
+- wyszukiwanie obejmuje treść dokumentów.
+
+## Faza 6 — dopracowanie i rozszerzenia
+
+Kandydaci:
+
+- media i skany,
+- strukturalne pytania badawcze i hipotezy,
+- filtr eksportu według `privacy`,
+- profile uprawnień agentów,
+- historia zmian i cofanie,
+- dostępność i klawiatura,
+- większe testy wydajności.
+
+## Odroczone decyzje
+
+- szyfrowanie vaulta — patrz ADR 0003,
+- hosting/cloud — poza zakresem,
+- wieloużytkownikowość — poza zakresem,
+- automatyczna ekstrakcja AI do faktów — wymaga osobnej decyzji i zgody użytkownika.
+
+## Zasady realizacji
+
+- Najpierw schemat, walidacja i bezpieczeństwo zapisu.
+- Potem odczyt UI; dopiero potem edycja.
+- MCP nie może wyprzedzić walidacji i granic dostępu.
+- Każda faza kończy się testami prywatności.
+- Żadna faza nie dodaje danych użytkownika do repozytorium.
