@@ -6,7 +6,6 @@ revision to prevent silent overwrites.
 """
 from __future__ import annotations
 
-import copy
 import json
 import os
 import shutil
@@ -117,6 +116,21 @@ class Vault:
         Refuses to initialize a non-empty directory so an existing directory
         cannot be silently adopted or overwritten.
         """
+        return cls._create_with_index(root, empty_index(), {})
+
+    @classmethod
+    def _create_with_index(
+        cls,
+        root: str | Path,
+        index: dict[str, Any],
+        contents: dict[str, str],
+    ) -> "Vault":
+        """Create a vault from a complete index and dossier contents.
+
+        Used by ``create`` and by the legacy migration. Files are written
+        first; validation happens before the index is published. Newly
+        written files are removed if the operation fails.
+        """
         vault = cls(root)
         if vault.root.exists():
             if not vault.root.is_dir():
@@ -125,13 +139,41 @@ class Vault:
                 raise VaultError(
                     f"destination directory is not empty: {vault.root}"
                 )
+        try:
+            normalized = normalize_index(index)
+        except SchemaError as exc:
+            raise VaultError(str(exc)) from exc
         vault.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
             os.chmod(vault.root, 0o700)
         except OSError:
             pass
         vault._ensure_layout()
-        vault._write_index_file(empty_index())
+        written: list[Path] = []
+        try:
+            for metadata in normalized["dossiers"]:
+                dossier_id = metadata["id"]
+                if dossier_id not in contents:
+                    raise VaultError(f"missing content for dossier {dossier_id}")
+                path = vault._dossier_path(metadata)
+                if path.exists():
+                    raise VaultError(f"dossier file already exists: {metadata['file']}")
+                _atomic_write_text(path, contents[dossier_id])
+                written.append(path)
+            vault._validate_for_save(normalized)
+            vault._write_index_file(normalized)
+        except Exception:
+            for path in written:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+            try:
+                if vault.index_path.exists():
+                    vault.index_path.unlink()
+            except OSError:
+                pass
+            raise
         return vault
 
     def _ensure_layout(self) -> None:
