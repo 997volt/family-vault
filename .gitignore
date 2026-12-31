@@ -1,6 +1,10 @@
 # Private vaults and user data — never commit
 private-data/
 vault/
+/family-vault.json
+/dossiers/
+/backups/
+/.family-vault.lock
 *.private.json
 *.private.md
 *.bak
