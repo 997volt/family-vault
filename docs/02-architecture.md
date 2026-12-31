@@ -53,9 +53,9 @@ Nie ma chmury, zdalnego API, telemetrii ani zewnętrznych bibliotek.
 
 **Wsparcie przeglądarek:**
 
-- Chrome/Edge: odczyt i zapis katalogu przez File System Access API.
-- Firefox/Safari: planowany tryb awaryjny — import/eksport archiwum ZIP vaulta. Edycja w pamięci, na końcu eksport nowego ZIP-a. Bezpośredni zapis do katalogu nie jest dostępny.
-- UI ma wyraźnie wskazywać, czy pracuje w trybie „direct directory” czy „zip fallback”.
+- Chrome/Edge: Faza 2 — odczyt katalogu przez File System Access API; zapis w Fazie 3.
+- Firefox/Safari: Faza 2 — odczyt katalogu przez `webkitdirectory` albo ZIP; edycja w pamięci i eksport ZIP należą do późniejszych faz.
+- UI wskazuje źródło danych: katalog, katalog przez wybór plików albo ZIP.
 
 ### 3.2. Silnik vaulta
 
@@ -149,9 +149,7 @@ Docelowo: prosty mechanizm „reload / overwrite / save as copy” zamiast ciche
 - **Brak danych w repozytorium** — patrz [ADR 0004](decisions/0004-no-personal-data-in-repository.md).
 - **Brak szyfrowania aplikacji** — patrz [ADR 0003](decisions/0003-no-encryption-for-now.md).
 
-## 8. Struktura kodu (Faza 1)
-
-Faza 1 implementuje pakiet Python i testy:
+## 8. Struktura kodu (Faza 1–2)
 
 ```text
 family_vault/
@@ -164,11 +162,17 @@ family_vault/
   mcp.py             # MCP tylko do odczytu (stdio)
   __main__.py        # python3 -m family_vault
 family_vault_mcp.py  # samodzielny launcher MCP
-tests/               # testy z danymi syntetycznymi
+app/
+  index.html         # statyczny UI (Faza 2, tylko odczyt)
+  styles.css
+  core.js            # normalizacja, walidacja, drzewo, Markdown, ZIP
+  app.js             # warstwa DOM i źródła danych
+  tests/             # testy Node (syntetyczne)
+tests/               # testy Python z danymi syntetycznymi
 docs/                # plan i decyzje
-app/                 # UI w przeglądarce — kolejna faza
 ```
 
-- CLI/MCP korzystają z tej samej warstwy walidacji co zapis w `storage.py`.
+- CLI/MCP korzystają z walidatora Python w `family_vault/validation.py`.
+- UI ma własny, spójny walidator odczytu w `app/core.js` i nie wykonuje zapisów.
 - Schemat jest wersjonowany; migracja jest jawna i nie modyfikuje pliku źródłowego.
-- UI w przeglądarce nie jest jeszcze zaimplementowane.
+- Faza 2 nie implementuje edycji; zapis przez UI należy do Fazy 3.

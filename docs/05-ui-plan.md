@@ -1,5 +1,7 @@
 # Plan interfejsu użytkownika
 
+> **Stan Phase 2:** zaimplementowany jest tylko odczyt w `app/` (drzewo, osoby, fakty, chronologia, dokumenty, źródła, walidacja, katalog/ZIP). Opis edycji i zapisu poniżej dotyczy Fazy 3 i nie jest jeszcze częścią UI.
+
 ## 1. Zasady UI
 
 - Język polski.

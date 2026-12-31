@@ -1,10 +1,10 @@
 # Family Vault
 
-**Status: Phase 1 data core implemented. Browser UI not yet started.**
+**Status: Phase 1 data core and Phase 2 read-only browser UI implemented. Editing UI (Phase 3) is next.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
-- przeglądarkowy interfejs użytkownika bez serwera i bez połączeń sieciowych (późniejsza faza),
+- przeglądarkowy interfejs użytkownika bez serwera i bez połączeń sieciowych,
 - bazę danych w prywatnym katalogu użytkownika („vault”),
 - osobne pliki Markdown na długie dokumenty i życiorysy (wariant B),
 - dostęp dla agentów AI przez MCP oraz CLI, domyślnie tylko do odczytu,
@@ -24,30 +24,43 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
 ## Stan implementacji
 
-Zaimplementowana **Faza 1 — fundament danych**:
+### Faza 1 — fundament danych (zakończona)
 
 - schemat `family-vault/2`,
 - walidacja osób, relacji, wydarzeń, źródeł, dokumentów, dat i ścieżek,
 - magazyn vaulta w wariancie B (`family-vault.json` + `dossiers/*.md`),
 - zapis atomowy, kopie zapasowe, rewizje i wykrywanie konfliktów,
 - migracja starego modelu jednoplikowego,
-- CLI tylko do odczytu,
-- serwer MCP tylko do odczytu,
+- CLI i MCP tylko do odczytu,
 - testy z danymi syntetycznymi.
 
-Nie ma jeszcze:
+### Faza 2 — UI tylko do odczytu (zakończona)
 
-- UI w przeglądarce (Faza 2),
+- statyczny UI w `app/` (HTML/CSS/JS, bez zależności zewnętrznych),
+- otwieranie vaulta przez katalog (File System Access API), wybór katalogu (fallback) albo ZIP,
+- drzewo potomków z wyborem korzenia i zoomem,
+- lista osób i wyszukiwanie po stronie użytkownika,
+- karta osoby: fakty, relacje, chronologia, źródła i dokumenty,
+- lista dokumentów i czytnik Markdown (nagłówki, listy, tabele, linki, cytowania `[[s_...]]`),
+- lista źródeł i powiązanych obiektów,
+- raport walidacji,
+- tryb ściśle lokalny: CSP `connect-src 'none'`, brak `localStorage`/`IndexedDB`/`fetch`.
+
+### Jeszcze nie ma
+
+- edycji i zapisu w UI (Faza 3),
 - zapisu przez CLI/MCP (Faza 4),
-- importu/eksportu ZIP (Faza 5),
-- obsługi mediów i pytań badawczych (późniejsze fazy),
+- eksportu ZIP i importu dokumentów Markdown z UI (Faza 5),
+- pełnotekstowego wyszukiwania w UI (Faza 5),
+- mediów i strukturalnych pytań badawczych,
 - szyfrowania w aplikacji (decyzja: na tym etapie brak).
 
 ## Co jest w repozytorium
 
+- `app/` — read-only UI: `index.html`, `styles.css`, `core.js`, `app.js`, testy Node.
 - `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, migracja, CLI, MCP.
 - `family_vault_mcp.py` — samodzielny punkt wejścia MCP.
-- `tests/` — testy wyłącznie z danymi syntetycznymi.
+- `tests/` — testy Python i testy UI z danymi syntetycznymi.
 - `docs/` — plan: wizja, architektura, model danych, UI, AI, prywatność, migracja, roadmap, ADR-y.
 - `CONTRIBUTING.md` — zasady współpracy i zakaz danych prywatnych w repo.
 
@@ -57,15 +70,42 @@ Nie ma tu:
 - żadnych plików vaulta ani dokumentów Markdown z danymi,
 - kluczy, tokenów, konfiguracji agentów z prywatnymi ścieżkami.
 
-## Szybki start (Faza 1)
+## Szybki start
 
-Wymagania: Python 3.10+. Brak zależności zewnętrznych.
+### UI (Faza 2)
 
-Uruchomienie testów z katalogu repozytorium:
+Otwórz `app/index.html` w Chrome/Edge. Nie uruchamiaj serwera i nie hostuj pliku w chmurze.
+
+1. Kliknij **Otwórz katalog vaulta** i wskaż prywatny katalog vaulta.
+2. Jeśli przeglądarka nie udostępnia File System Access API (Firefox/Safari) albo odmówi dostępu, użyj **Wybierz katalog (fallback)** lub **Otwórz ZIP**.
+3. Vault musi zawierać `family-vault.json` i katalog `dossiers/` z plikami `.md`.
+
+Przykład struktury vaulta:
+
+```text
+<vault>/
+  family-vault.json
+  dossiers/
+    d_<id>.md
+```
+
+UI jest tylko do odczytu. Nie modyfikuje plików i nie zapisuje danych w przeglądarce.
+
+### Testy
 
 ```bash
 python3 -m unittest discover -s tests -t . -v
 ```
+
+Jeśli Node.js jest dostępny, testy Python uruchamiają też testy `app/core.js`. Można je uruchomić osobno:
+
+```bash
+node --test app/tests/core.test.js
+node --check app/app.js
+node --check app/core.js
+```
+
+### Tworzenie i migracja vaulta
 
 Utworzenie pustego vaulta przez API (CLI tworzenia vaulta pojawi się z UI/importem):
 
@@ -81,7 +121,9 @@ python3 -m family_vault.migration \
   --vault /path/to/new-private-vault
 ```
 
-CLI tylko do odczytu (uruchamiane z katalogu repozytorium):
+### CLI tylko do odczytu
+
+Uruchamiane z katalogu repozytorium:
 
 ```bash
 python3 -m family_vault --vault /path/to/private-vault info
@@ -91,7 +133,9 @@ python3 -m family_vault --vault /path/to/private-vault search "fraza"
 python3 -m family_vault --vault /path/to/private-vault document d_...
 ```
 
-MCP (read-only) — przykład konfiguracji klienta:
+### MCP (read-only)
+
+Przykład konfiguracji klienta:
 
 ```json
 {
@@ -109,7 +153,7 @@ MCP (read-only) — przykład konfiguracji klienta:
 }
 ```
 
-`create`, `save_index`, `create_dossier` i `write_dossier` są dostępne w `family_vault.storage.Vault` dla przyszłego UI i przyszłych faz. CLI i MCP w Fazie 1 nie wykonują zapisów.
+`create`, `save_index`, `create_dossier` i `write_dossier` są dostępne w `family_vault.storage.Vault` dla Fazy 3 i przyszłych faz. CLI i MCP w Fazie 1–2 nie wykonują zapisów.
 
 ## Dokumentacja
 
@@ -132,15 +176,16 @@ Decyzje architektoniczne:
 - [ADR 0003 — brak szyfrowania na tym etapie](docs/decisions/0003-no-encryption-for-now.md)
 - [ADR 0004 — brak danych osobowych w repozytorium](docs/decisions/0004-no-personal-data-in-repository.md)
 - [ADR 0005 — domyślny dostęp agentów tylko do odczytu](docs/decisions/0005-ai-read-only-by-default.md)
+- [ADR 0006 — bezserwerowy UI tylko do odczytu](docs/decisions/0006-read-only-browser-ui.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Stack
 
-- **Dane (Faza 1):** Python 3, biblioteka standardowa; JSON + Markdown.
-- **UI (Faza 2):** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 1 tylko do odczytu.
-- **Walidacja:** wspólne reguły dla magazynu, CLI i MCP.
+- **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
+- **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 1–2 tylko do odczytu.
+- **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności
 

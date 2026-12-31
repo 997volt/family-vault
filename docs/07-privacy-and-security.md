@@ -1,5 +1,7 @@
 # Prywatność i bezpieczeństwo
 
+> **Stan Phase 2:** UI w `app/` jest tylko do odczytu, działa lokalnie, ma CSP `connect-src 'none'` i nie zapisuje danych w `localStorage`/`IndexedDB`.
+
 ## 1. Model prywatności
 
 Family Vault jest aplikacją **lokalną, jednoosobową i offline**:

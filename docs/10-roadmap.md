@@ -4,7 +4,8 @@
 
 - **Faza 0 — plan:** zakończona.
 - **Faza 1 — fundament danych:** zakończona. Kod w `family_vault/`, testy w `tests/`.
-- **Następna:** Faza 2 — UI tylko do odczytu.
+- **Faza 2 — UI tylko do odczytu:** zakończona. Kod w `app/`, testy Node w `app/tests/`.
+- **Następna:** Faza 3 — edycja i bezpieczeństwo zapisu.
 
 ## Faza 1 — fundament danych (zakończona)
 
@@ -28,7 +29,9 @@ Kryteria wyjścia:
 - ścieżki poza `dossiers/` są odrzucane,
 - testy prywatności przechodzą.
 
-## Faza 2 — UI tylko do odczytu
+## Faza 2 — UI tylko do odczytu (zakończona)
+
+> Zrealizowane: statyczny UI w `app/`, katalog/ZIP/fallback, drzewo, osoby, fakty, chronologia, czytnik Markdown, źródła, walidacja, testy Node.
 
 Zakres:
 

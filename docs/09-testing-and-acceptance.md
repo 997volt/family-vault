@@ -1,14 +1,21 @@
 # Testy i kryteria akceptacji
 
-## Stan Phase 1
+## Stan Phase 1–2
 
-Testy Fazy 1 są w `tests/` i używają wyłącznie danych syntetycznych:
+Testy używają wyłącznie danych syntetycznych:
 
 ```bash
 python3 -m unittest discover -s tests -t . -v
+node --test app/tests/core.test.js
 ```
 
-Zakres: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt). Testy UI i zapisu przez MCP należą do późniejszych faz.
+Zakres:
+
+- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt),
+- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie i parser ZIP,
+- testy assetów: CSP, brak sieci, brak `localStorage`/`IndexedDB`/`fetch`, zgodność ID DOM.
+
+Nie ma jeszcze testów w prawdziwej przeglądarce ani testów zapisu przez UI/MCP; należą do późniejszych faz.
 
 ## 1. Zasady testowania
 

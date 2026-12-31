@@ -22,14 +22,15 @@ Testy, dokumentacja i przykłady używają wyłącznie:
 
 ## 2. Etap repozytorium
 
-Faza 1 (fundament danych) jest zaimplementowana w `family_vault/`. UI w przeglądarce nie jest jeszcze częścią repozytorium.
+Faza 1 (fundament danych) jest zaimplementowana w `family_vault/`, a Faza 2 (UI tylko do odczytu) w `app/`.
 
 Zasady:
 
 - kod i testy nie mogą zawierać danych użytkownika,
 - nowe funkcje wymagają testów z danymi syntetycznymi,
 - zmiany schematu wymagają aktualizacji planu i testów migracji,
-- CLI/MCP w Fazie 1 pozostają tylko do odczytu,
+- CLI/MCP w Fazie 1–2 pozostają tylko do odczytu,
+- UI nie może używać `localStorage`/`IndexedDB` ani wykonywać połączeń sieciowych,
 - nie dodawaj połączeń sieciowych ani zewnętrznych zależności bez decyzji.
 
 Zmiana planu lub kodu powinna:

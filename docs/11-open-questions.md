@@ -59,7 +59,7 @@ Poniższe kwestie nie blokują spisania planu, ale powinny zostać rozstrzygnię
 
 | Pytanie | Propozycja domyślna |
 |---|---|
-| Czy wspierać Firefox/Safari bezpośrednio? | Tylko przez ZIP; bezpośredni zapis katalogu w Chromium/Edge. |
+| Czy wspierać Firefox/Safari bezpośrednio? | Odczyt przez wybór katalogu (`webkitdirectory`) albo ZIP; bezpośredni zapis katalogu w Chromium/Edge. |
 | Czy tworzyć rozszerzenie przeglądarki? | Nie. |
 | Czy używać lokalnego serwera dla Firefoksa? | Nie; to sprzeczne z decyzją o braku serwera. |
 | Czy ZIP ma być tylko transportem czy podstawowym magazynem? | Transportem. |
