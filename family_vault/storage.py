@@ -1,0 +1,662 @@
+"""Variant-B vault storage core.
+
+The vault is a directory containing a JSON index and Markdown dossiers. Writes
+are validated, use atomic replacement, create backups, and check the index
+revision to prevent silent overwrites.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+try:  # POSIX only; the UI/other processes still rely on the revision check.
+    import fcntl
+except ImportError:  # pragma: no cover - exercised on non-POSIX systems
+    fcntl = None  # type: ignore[assignment]
+
+from .schema import (
+    ID_PATTERNS,
+    SchemaError,
+    content_hash,
+    content_size,
+    dossier_file,
+    empty_index,
+    new_id,
+    normalize_dossier,
+    normalize_index,
+    utc_now,
+)
+from .validation import validate_index
+
+INDEX_FILENAME = "family-vault.json"
+DOSSIERS_DIRNAME = "dossiers"
+BACKUPS_DIRNAME = "backups"
+LOCK_FILENAME = ".family-vault.lock"
+INDEX_BACKUP_KEEP = 20
+DOSSIER_BACKUP_KEEP = 5
+
+
+class VaultError(Exception):
+    """Base error for vault operations."""
+
+
+class RevisionConflict(VaultError):
+    """Raised when the on-disk index revision is newer than the caller's base."""
+
+
+class ValidationError(VaultError):
+    """Raised when a vault or index fails validation."""
+
+    def __init__(self, report: dict[str, Any]):
+        self.report = report
+        errors = report.get("errors") or ["unknown validation error"]
+        super().__init__("vault validation failed: " + "; ".join(errors[:5]))
+
+
+def _timestamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _atomic_write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temporary = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        try:
+            os.chmod(path, mode)
+        except OSError:
+            pass
+    finally:
+        if os.path.exists(temporary):
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
+def _atomic_write_text(path: Path, text: str, mode: int = 0o600) -> None:
+    _atomic_write_bytes(path, text.encode("utf-8"), mode)
+
+
+class Vault:
+    """A local Family Vault directory."""
+
+    def __init__(self, root: str | Path):
+        self.root = Path(root).expanduser().resolve()
+        if self.root.exists() and not self.root.is_dir():
+            raise VaultError(f"vault root is not a directory: {self.root}")
+        self.index_path = self.root / INDEX_FILENAME
+        self.dossiers_dir = self.root / DOSSIERS_DIRNAME
+        self.backups_dir = self.root / BACKUPS_DIRNAME
+        self.lock_path = self.root / LOCK_FILENAME
+
+    # ------------------------------------------------------------------
+    # Creation and low-level I/O
+    # ------------------------------------------------------------------
+    @classmethod
+    def create(cls, root: str | Path) -> "Vault":
+        """Create a new empty vault.
+
+        Refuses to initialize a non-empty directory so an existing directory
+        cannot be silently adopted or overwritten.
+        """
+        vault = cls(root)
+        if vault.root.exists():
+            if not vault.root.is_dir():
+                raise VaultError(f"vault root is not a directory: {vault.root}")
+            if any(vault.root.iterdir()):
+                raise VaultError(
+                    f"destination directory is not empty: {vault.root}"
+                )
+        vault.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(vault.root, 0o700)
+        except OSError:
+            pass
+        vault._ensure_layout()
+        vault._write_index_file(empty_index())
+        return vault
+
+    def _ensure_layout(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for directory in (self.dossiers_dir, self.backups_dir):
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                os.chmod(directory, 0o700)
+            except OSError:
+                pass
+
+    @contextmanager
+    def _lock(self) -> Iterator[None]:
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        descriptor = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            if fcntl is not None:
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+
+    def _backup_index(self) -> None:
+        if not self.index_path.exists():
+            return
+        self.backups_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        destination = self.backups_dir / f"{INDEX_FILENAME}.{_timestamp()}.bak"
+        counter = 1
+        while destination.exists():
+            destination = (
+                self.backups_dir
+                / f"{INDEX_FILENAME}.{_timestamp()}.{counter}.bak"
+            )
+            counter += 1
+        try:
+            shutil.copy2(self.index_path, destination)
+            os.chmod(destination, 0o600)
+        except OSError as exc:
+            raise VaultError(f"cannot create index backup: {exc}") from exc
+        self._prune(self.backups_dir, f"{INDEX_FILENAME}.*.bak", INDEX_BACKUP_KEEP)
+
+    def _backup_dossier(self, path: Path, dossier_id: str) -> None:
+        if not path.exists():
+            return
+        backup_dir = self.backups_dir / "dossiers"
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        destination = backup_dir / f"{dossier_id}.{_timestamp()}.md"
+        counter = 1
+        while destination.exists():
+            destination = backup_dir / f"{dossier_id}.{_timestamp()}.{counter}.md"
+            counter += 1
+        try:
+            shutil.copy2(path, destination)
+            os.chmod(destination, 0o600)
+        except OSError as exc:
+            raise VaultError(f"cannot create dossier backup: {exc}") from exc
+        self._prune(backup_dir, f"{dossier_id}.*.md", DOSSIER_BACKUP_KEEP)
+
+    @staticmethod
+    def _prune(directory: Path, pattern: str, keep: int) -> None:
+        try:
+            files = sorted(
+                (path for path in directory.glob(pattern) if path.is_file()),
+                key=lambda path: path.name,
+            )
+        except OSError:
+            return
+        for path in files[:-keep]:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    def _write_index_file(self, index: dict[str, Any]) -> None:
+        if self.index_path.exists():
+            self._backup_index()
+        text = json.dumps(index, ensure_ascii=False, indent=2) + "\n"
+        _atomic_write_text(self.index_path, text)
+
+    # ------------------------------------------------------------------
+    # Reading and validation
+    # ------------------------------------------------------------------
+    def load_index(self) -> dict[str, Any]:
+        if self.index_path.is_symlink():
+            raise VaultError("vault index must not be a symlink")
+        if not self.index_path.is_file():
+            raise VaultError(f"vault index not found: {self.index_path}")
+        try:
+            raw = json.loads(self.index_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise VaultError(f"invalid vault index JSON: {exc}") from exc
+        except OSError as exc:
+            raise VaultError(f"cannot read vault index: {exc}") from exc
+        try:
+            return normalize_index(raw)
+        except SchemaError as exc:
+            raise VaultError(str(exc)) from exc
+
+    def validate(self) -> dict[str, Any]:
+        try:
+            index = self.load_index()
+        except VaultError as exc:
+            return {"ok": False, "errors": [str(exc)], "warnings": []}
+        return validate_index(index, self.root)
+
+    def _validate_for_save(self, index: dict[str, Any]) -> None:
+        report = validate_index(index, self.root)
+        if report["errors"]:
+            raise ValidationError(report)
+
+    def _load_valid_index(self) -> dict[str, Any]:
+        index = self.load_index()
+        report = validate_index(index, self.root)
+        if report["errors"]:
+            raise ValidationError(report)
+        return index
+
+    def _dossier_path(self, metadata: dict[str, Any]) -> Path:
+        dossier_id = metadata.get("id")
+        file_value = metadata.get("file")
+        if not isinstance(dossier_id, str) or not ID_PATTERNS["dossier"].match(
+            dossier_id
+        ):
+            raise VaultError(f"invalid dossier id: {dossier_id!r}")
+        if file_value != dossier_file(dossier_id):
+            raise VaultError(
+                f"invalid dossier file reference for {dossier_id}: {file_value!r}"
+            )
+        if self.dossiers_dir.is_symlink():
+            raise VaultError("dossiers directory must not be a symlink")
+        path = self.root / str(file_value)
+        if path.is_symlink():
+            raise VaultError(f"dossier file must not be a symlink: {file_value}")
+        resolved = path.resolve()
+        base = self.dossiers_dir.resolve()
+        if not base.is_relative_to(self.root) or not resolved.is_relative_to(base):
+            raise VaultError(f"dossier file escapes dossiers/: {file_value}")
+        return path
+
+    def _find_dossier(
+        self, index: dict[str, Any], dossier_id: str
+    ) -> dict[str, Any]:
+        for dossier in index.get("dossiers", []):
+            if dossier.get("id") == dossier_id:
+                return dossier
+        raise VaultError(f"dossier not found: {dossier_id}")
+
+    def get_info(self) -> dict[str, Any]:
+        index = self._load_valid_index()
+        return {
+            "schema": index["schema"],
+            "revision": index["revision"],
+            "title": index["meta"].get("title", ""),
+            "counts": {
+                "people": len(index["people"]),
+                "relationships": len(index["relationships"]),
+                "events": len(index["events"]),
+                "sources": len(index["sources"]),
+                "dossiers": len(index["dossiers"]),
+            },
+        }
+
+    def list_people(self) -> list[dict[str, Any]]:
+        index = self._load_valid_index()
+        return sorted(
+            index["people"], key=lambda person: person["displayName"].lower()
+        )
+
+    def get_person(self, person_id: str) -> dict[str, Any]:
+        for person in self._load_valid_index()["people"]:
+            if person["id"] == person_id:
+                return person
+        raise VaultError(f"person not found: {person_id}")
+
+    def list_relationships(self) -> list[dict[str, Any]]:
+        return self._load_valid_index()["relationships"]
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        return self._load_valid_index()["sources"]
+
+    def list_events(self, person_id: str | None = None) -> list[dict[str, Any]]:
+        index = self._load_valid_index()
+        if person_id is not None and not any(
+            person["id"] == person_id for person in index["people"]
+        ):
+            raise VaultError(f"person not found: {person_id}")
+        events = index["events"]
+        if person_id is not None:
+            events = [event for event in events if event["personId"] == person_id]
+        return events
+
+    def list_dossiers(self) -> list[dict[str, Any]]:
+        return self._load_valid_index()["dossiers"]
+
+    def get_dossier(self, dossier_id: str) -> dict[str, Any]:
+        index = self._load_valid_index()
+        metadata = self._find_dossier(index, dossier_id)
+        path = self._dossier_path(metadata)
+        if not path.is_file():
+            raise VaultError(f"dossier file not found: {metadata['file']}")
+        try:
+            data = path.read_bytes()
+            content = data.decode("utf-8")
+        except OSError as exc:
+            raise VaultError(f"cannot read dossier file: {exc}") from exc
+        except UnicodeDecodeError as exc:
+            raise VaultError(f"dossier file is not valid UTF-8: {exc}") from exc
+        warnings: list[str] = []
+        if len(data) != metadata["sizeBytes"]:
+            warnings.append("sizeBytes does not match file size")
+        if content_hash(content) != metadata["contentHash"]:
+            warnings.append("contentHash does not match file content")
+        return {
+            "dossier": metadata,
+            "content": content,
+            "integrity": {"ok": not warnings, "warnings": warnings},
+        }
+
+    # ------------------------------------------------------------------
+    # Search
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _matches(text: str, tokens: list[str]) -> bool:
+        haystack = text.lower()
+        return all(token in haystack for token in tokens)
+
+    def search_people(self, query: str) -> list[dict[str, Any]]:
+        tokens = [token for token in query.lower().split() if token]
+        people = self.list_people()
+        if not tokens:
+            return people
+        result = []
+        for person in people:
+            places = []
+            for field in ("birth", "death", "burial"):
+                event = person.get(field)
+                if isinstance(event, dict):
+                    places.append(str(event.get("place", "")))
+            haystack = " ".join(
+                [
+                    person["displayName"],
+                    *person["altNames"],
+                    *person["occupations"],
+                    person["notes"],
+                    *places,
+                ]
+            )
+            if self._matches(haystack, tokens):
+                result.append(person)
+        return result
+
+    def search_dossiers(self, query: str) -> list[dict[str, Any]]:
+        tokens = [token for token in query.lower().split() if token]
+        index = self._load_valid_index()
+        result = []
+        for metadata in index["dossiers"]:
+            path = self._dossier_path(metadata)
+            try:
+                content = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            haystack = " ".join(
+                [metadata["title"], *metadata["tags"], content]
+            )
+            if not tokens or self._matches(haystack, tokens):
+                result.append(
+                    {
+                        "id": metadata["id"],
+                        "title": metadata["title"],
+                        "kind": metadata["kind"],
+                        "snippet": self._snippet(content, tokens),
+                    }
+                )
+        return result
+
+    @staticmethod
+    def _snippet(content: str, tokens: list[str]) -> str:
+        lowered = content.lower()
+        positions = [lowered.find(token) for token in tokens if lowered.find(token) >= 0]
+        position = min(positions) if positions else 0
+        start = max(0, position - 80)
+        end = min(len(content), position + 160)
+        return " ".join(content[start:end].split())
+
+    def search_all(self, query: str) -> dict[str, Any]:
+        tokens = [token for token in query.lower().split() if token]
+        index = self._load_valid_index()
+        if not tokens:
+            return {
+                "query": query,
+                "people": index["people"],
+                "events": index["events"],
+                "sources": index["sources"],
+                "dossiers": [
+                    {
+                        "id": dossier["id"],
+                        "title": dossier["title"],
+                        "kind": dossier["kind"],
+                        "snippet": "",
+                    }
+                    for dossier in index["dossiers"]
+                ],
+            }
+        people = []
+        for person in index["people"]:
+            places = []
+            for field in ("birth", "death", "burial"):
+                event = person.get(field)
+                if isinstance(event, dict):
+                    places.append(str(event.get("place", "")))
+            haystack = " ".join(
+                [
+                    person["displayName"],
+                    *person["altNames"],
+                    *person["occupations"],
+                    person["notes"],
+                    *places,
+                ]
+            )
+            if self._matches(haystack, tokens):
+                people.append(person)
+        events = []
+        for event in index["events"]:
+            haystack = " ".join(
+                [
+                    event["type"],
+                    event["title"],
+                    event["description"],
+                    event["place"],
+                ]
+            )
+            if self._matches(haystack, tokens):
+                events.append(event)
+        sources = []
+        for source in index["sources"]:
+            haystack = " ".join(
+                [
+                    source["title"],
+                    source["author"],
+                    source["publication"],
+                    source["date"],
+                    source["url"],
+                    source["citation"],
+                    source["notes"],
+                ]
+            )
+            if self._matches(haystack, tokens):
+                sources.append(source)
+        dossiers = []
+        for metadata in index["dossiers"]:
+            path = self._dossier_path(metadata)
+            try:
+                content = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            haystack = " ".join([metadata["title"], *metadata["tags"], content])
+            if self._matches(haystack, tokens):
+                dossiers.append(
+                    {
+                        "id": metadata["id"],
+                        "title": metadata["title"],
+                        "kind": metadata["kind"],
+                        "snippet": self._snippet(content, tokens),
+                    }
+                )
+        return {
+            "query": query,
+            "people": people,
+            "events": events,
+            "sources": sources,
+            "dossiers": dossiers,
+        }
+
+    # ------------------------------------------------------------------
+    # Writes
+    # ------------------------------------------------------------------
+    def save_index(
+        self,
+        index: dict[str, Any],
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Validate and save the index, incrementing its revision.
+
+        ``expected_revision`` defaults to the revision carried by ``index``.
+        If the on-disk revision differs, :class:`RevisionConflict` is raised.
+        """
+        if not self.index_path.exists():
+            raise VaultError("vault is not initialized")
+        if not isinstance(index, dict):
+            raise VaultError("index must be an object")
+        with self._lock():
+            current = self.load_index()
+            base = (
+                expected_revision
+                if expected_revision is not None
+                else index.get("revision")
+            )
+            if not _is_int(base) or base != current["revision"]:
+                raise RevisionConflict(
+                    f"index revision conflict: expected {base!r}, "
+                    f"on disk {current['revision']!r}"
+                )
+            try:
+                new_index = normalize_index(index)
+            except SchemaError as exc:
+                raise VaultError(str(exc)) from exc
+            new_index["revision"] = current["revision"] + 1
+            new_index["meta"]["updatedAt"] = utc_now()
+            self._validate_for_save(new_index)
+            self._write_index_file(new_index)
+            return new_index
+
+    def create_dossier(
+        self,
+        dossier: dict[str, Any],
+        content: str,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Create a dossier Markdown file and add its metadata to the index."""
+        if not isinstance(dossier, dict):
+            raise VaultError("dossier metadata must be an object")
+        if not isinstance(content, str):
+            raise VaultError("dossier content must be a string")
+        if not self.index_path.exists():
+            raise VaultError("vault is not initialized")
+        with self._lock():
+            index = self.load_index()
+            current_revision = index["revision"]
+            base = (
+                expected_revision
+                if expected_revision is not None
+                else current_revision
+            )
+            if not _is_int(base) or base != current_revision:
+                raise RevisionConflict(
+                    f"index revision conflict: expected {base!r}, "
+                    f"on disk {current_revision!r}"
+                )
+            try:
+                metadata = normalize_dossier(dossier)
+            except SchemaError as exc:
+                raise VaultError(str(exc)) from exc
+            if not metadata["id"]:
+                metadata["id"] = new_id("d")
+            if not ID_PATTERNS["dossier"].match(metadata["id"]):
+                raise VaultError(f"invalid dossier id: {metadata['id']!r}")
+            if any(
+                existing["id"] == metadata["id"]
+                for existing in index["dossiers"]
+            ):
+                raise VaultError(f"dossier already exists: {metadata['id']}")
+            metadata["file"] = dossier_file(metadata["id"])
+            now = utc_now()
+            if not metadata["createdAt"]:
+                metadata["createdAt"] = now
+            metadata["updatedAt"] = now
+            metadata["contentHash"] = content_hash(content)
+            metadata["sizeBytes"] = content_size(content)
+            path = self._dossier_path(metadata)
+            if path.exists():
+                raise VaultError(f"dossier file already exists: {metadata['file']}")
+            _atomic_write_text(path, content)
+            index["dossiers"].append(metadata)
+            index["revision"] = current_revision + 1
+            index["meta"]["updatedAt"] = now
+            try:
+                self._validate_for_save(index)
+                self._write_index_file(index)
+            except Exception:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+                raise
+            return metadata
+
+    def write_dossier(
+        self,
+        dossier_id: str,
+        content: str,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Replace a dossier's Markdown content and update its metadata."""
+        if not isinstance(content, str):
+            raise VaultError("dossier content must be a string")
+        if not self.index_path.exists():
+            raise VaultError("vault is not initialized")
+        with self._lock():
+            index = self.load_index()
+            current_revision = index["revision"]
+            base = (
+                expected_revision
+                if expected_revision is not None
+                else current_revision
+            )
+            if not _is_int(base) or base != current_revision:
+                raise RevisionConflict(
+                    f"index revision conflict: expected {base!r}, "
+                    f"on disk {current_revision!r}"
+                )
+            metadata = self._find_dossier(index, dossier_id)
+            path = self._dossier_path(metadata)
+            if not path.is_file():
+                raise VaultError(f"dossier file not found: {metadata['file']}")
+            try:
+                previous_bytes = path.read_bytes()
+            except OSError as exc:
+                raise VaultError(f"cannot read dossier file: {exc}") from exc
+            self._backup_dossier(path, dossier_id)
+            _atomic_write_text(path, content)
+            now = utc_now()
+            metadata["contentHash"] = content_hash(content)
+            metadata["sizeBytes"] = content_size(content)
+            metadata["updatedAt"] = now
+            index["revision"] = current_revision + 1
+            index["meta"]["updatedAt"] = now
+            try:
+                self._validate_for_save(index)
+                self._write_index_file(index)
+            except Exception:
+                try:
+                    _atomic_write_bytes(path, previous_bytes)
+                except OSError:
+                    pass
+                raise
+            return metadata
