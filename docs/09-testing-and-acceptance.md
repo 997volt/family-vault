@@ -1,6 +1,6 @@
 # Testy i kryteria akceptacji
 
-## Stan Phase 1–2
+## Stan Phase 1–3
 
 Testy używają wyłącznie danych syntetycznych:
 
@@ -12,10 +12,10 @@ node --test app/tests/core.test.js
 Zakres:
 
 - Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt),
-- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie i parser ZIP,
+- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie, parser i writer ZIP,
 - testy assetów: CSP, brak sieci, brak `localStorage`/`IndexedDB`/`fetch`, zgodność ID DOM.
 
-Nie ma jeszcze testów w prawdziwej przeglądarce ani testów zapisu przez UI/MCP; należą do późniejszych faz.
+Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File System Access API); wymagają testu manualnego. Zapis przez MCP/CLI należy do Fazy 4.
 
 ## 1. Zasady testowania
 
@@ -159,7 +159,7 @@ Przed każdym commitem:
 5. Uruchom testy jednostkowe (gdy kod powstanie).
 6. Sprawdź, czy README i dokumentacja są zgodne ze zmianą.
 
-## 8. Testy manualne UI (później)
+## 8. Testy manualne UI
 
 - Otwarcie świeżego vaulta.
 - Otwarcie vaulta z brakującym dokumentem.

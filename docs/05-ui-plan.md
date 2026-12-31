@@ -1,6 +1,6 @@
 # Plan interfejsu użytkownika
 
-> **Stan Phase 2:** zaimplementowany jest tylko odczyt w `app/` (drzewo, osoby, fakty, chronologia, dokumenty, źródła, walidacja, katalog/ZIP). Opis edycji i zapisu poniżej dotyczy Fazy 3 i nie jest jeszcze częścią UI.
+> **Stan Phase 3:** w `app/` działa odczyt i edycja (drzewo, osoby, fakty, chronologia, dokumenty, źródła, walidacja, katalog/ZIP). Zapis katalogowy wymaga File System Access API; w trybie ZIP zmiany są eksportowane jako nowy ZIP. Opis poniżej obejmuje zaimplementowany edytor; usuwanie dokumentów i import pozostają poza tym etapem.
 
 ## 1. Zasady UI
 

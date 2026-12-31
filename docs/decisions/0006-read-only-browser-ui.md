@@ -1,6 +1,6 @@
 # ADR 0006 — Bezserwerowy UI tylko do odczytu
 
-- **Status:** zaakceptowane
+- **Status:** zaakceptowane; w części zastąpione przez [ADR 0007](0007-editable-browser-ui.md) (Faza 3 dodaje edycję)
 - **Data:** do uzupełnienia
 - **Kontekst:** Faza 2 wymaga przeglądania vaulta w przeglądarce bez serwera i bez zapisu danych.
 

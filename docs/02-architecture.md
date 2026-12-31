@@ -44,17 +44,17 @@ Nie ma chmury, zdalnego API, telemetrii ani zewnętrznych bibliotek.
 
 ### 3.1. UI w przeglądarce
 
-- Statyczne HTML/CSS/JS, otwierane lokalnie.
+- Statyczne HTML/CSS/JS; mogą być otwarte lokalnie lub serwowane jako pliki statyczne. Dane pozostają lokalne.
 - Brak zewnętrznych skryptów, fontów, obrazów i CDN.
 - CSP blokuje połączenia sieciowe (`connect-src 'none'`).
-- Korzysta z File System Access API do wyboru **katalogu vaulta**.
+- Korzysta z File System Access API do odczytu i zapisu **katalogu vaulta**.
 - Nie zapisuje danych w `localStorage`, `IndexedDB` ani w chmurze przeglądarki.
 - Sesyjnie trzyma tylko wybrany uchwyt katalogu w pamięci; po zamknięciu karty użytkownik wybiera katalog ponownie.
 
 **Wsparcie przeglądarek:**
 
-- Chrome/Edge: Faza 2 — odczyt katalogu przez File System Access API; zapis w Fazie 3.
-- Firefox/Safari: Faza 2 — odczyt katalogu przez `webkitdirectory` albo ZIP; edycja w pamięci i eksport ZIP należą do późniejszych faz.
+- Chrome/Edge: Faza 3 — odczyt i zapis katalogu przez File System Access API.
+- Firefox/Safari: Faza 3 — odczyt katalogu przez `webkitdirectory` albo ZIP; edycja w pamięci i eksport nowego ZIP-a.
 - UI wskazuje źródło danych: katalog, katalog przez wybór plików albo ZIP.
 
 ### 3.2. Silnik vaulta
@@ -137,7 +137,7 @@ Plan:
 - pliki dokumentów mają `contentHash` i `sizeBytes`; niezgodność to błąd lub ostrzeżenie zależnie od operacji,
 - MCP/CLI używa blokady pliku (np. `.lock`) przy operacjach zapisu,
 - UI nie może użyć blokady systemowej; polega na rewizji i hashach,
-- planowany jest tryb „tylko odczyt”, gdy wykryto konflikt.
+- UI odmawia zapisu i pozostawia zmiany w pamięci, gdy wykryto konflikt.
 
 Docelowo: prosty mechanizm „reload / overwrite / save as copy” zamiast cichego nadpisywania.
 
@@ -163,7 +163,7 @@ family_vault/
   __main__.py        # python3 -m family_vault
 family_vault_mcp.py  # samodzielny launcher MCP
 app/
-  index.html         # statyczny UI (Faza 2, tylko odczyt)
+  index.html         # statyczny UI (Fazy 2–3: odczyt i edycja)
   styles.css
   core.js            # normalizacja, walidacja, drzewo, Markdown, ZIP
   app.js             # warstwa DOM i źródła danych
@@ -173,6 +173,6 @@ docs/                # plan i decyzje
 ```
 
 - CLI/MCP korzystają z walidatora Python w `family_vault/validation.py`.
-- UI ma własny, spójny walidator odczytu w `app/core.js` i nie wykonuje zapisów.
+- UI ma własny, spójny walidator w `app/core.js`; zapis katalogowy i eksport ZIP są w `app/app.js`.
 - Schemat jest wersjonowany; migracja jest jawna i nie modyfikuje pliku źródłowego.
-- Faza 2 nie implementuje edycji; zapis przez UI należy do Fazy 3.
+- Faza 3 dodaje edycję, jawny zapis, backupy i eksport ZIP; usuwanie dokumentów i import pozostają poza zakresem.

@@ -5,7 +5,8 @@
 - **Faza 0 — plan:** zakończona.
 - **Faza 1 — fundament danych:** zakończona. Kod w `family_vault/`, testy w `tests/`.
 - **Faza 2 — UI tylko do odczytu:** zakończona. Kod w `app/`, testy Node w `app/tests/`.
-- **Następna:** Faza 3 — edycja i bezpieczeństwo zapisu.
+- **Faza 3 — edycja i bezpieczeństwo zapisu:** zakończona. Edytor w `app/`, zapis katalogowy i eksport ZIP.
+- **Następna:** Faza 4 — MCP i CLI dla agentów (zapis).
 
 ## Faza 1 — fundament danych (zakończona)
 
@@ -51,7 +52,9 @@ Kryteria wyjścia:
 - wczytywanie treści dokumentów z plików,
 - czytelne błędy dla brakujących plików i złego schematu.
 
-## Faza 3 — edycja i bezpieczeństwo zapisu
+## Faza 3 — edycja i bezpieczeństwo zapisu (zakończona)
+
+> Zrealizowane: edycja osób, relacji, wydarzeń, źródeł i dokumentów, podgląd Markdown, jawny zapis, kontrola rewizji i hashów, backupy, wycofywanie zapisu plików, tryb ZIP z eksportem.
 
 Zakres:
 

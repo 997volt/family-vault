@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 2:** UI w `app/` jest tylko do odczytu, działa lokalnie, ma CSP `connect-src 'none'` i nie zapisuje danych w `localStorage`/`IndexedDB`.
+> **Stan Phase 3:** UI w `app/` pozwala edytować i jawnie zapisywać vault. Działa lokalnie, ma CSP `connect-src 'none'` i nie zapisuje danych w `localStorage`/`IndexedDB`.
 
 ## 1. Model prywatności
 

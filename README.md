@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phase 1 data core and Phase 2 read-only browser UI implemented. Editing UI (Phase 3) is next.**
+**Status: Phase 1 data core, Phase 2 read-only UI and Phase 3 local editing UI implemented. Phase 4 (MCP/CLI write access) is next.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -46,18 +46,26 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - raport walidacji,
 - tryb ściśle lokalny: CSP `connect-src 'none'`, brak `localStorage`/`IndexedDB`/`fetch`.
 
+### Faza 3 — edycja i bezpieczeństwo zapisu (zakończona)
+
+- edycja osób, relacji, wydarzeń, źródeł i dokumentów Markdown z podglądem,
+- jawne zapisywanie przez **Zapisz**; wskaźnik niezapisanych zmian,
+- zapis do katalogu przez File System Access API z kontrolą rewizji i hashów,
+- kopie zapasowe indeksu i zmienianych dokumentów, z limitem historii,
+- cofnięcie zapisu plików przy błędzie; konflikt rewizji nie nadpisuje danych,
+- tryb ZIP i wybór katalogu (fallback): edycja w pamięci i eksport nowego ZIP-a.
+
 ### Jeszcze nie ma
 
-- edycji i zapisu w UI (Faza 3),
 - zapisu przez CLI/MCP (Faza 4),
-- eksportu ZIP i importu dokumentów Markdown z UI (Faza 5),
-- pełnotekstowego wyszukiwania w UI (Faza 5),
+- pełnego importu dokumentów Markdown i wyszukiwania pełnotekstowego (Faza 5),
+- usuwania dokumentów z UI i obsługi mediów,
 - mediów i strukturalnych pytań badawczych,
 - szyfrowania w aplikacji (decyzja: na tym etapie brak).
 
 ## Co jest w repozytorium
 
-- `app/` — read-only UI: `index.html`, `styles.css`, `core.js`, `app.js`, testy Node.
+- `app/` — lokalny edytor: `index.html`, `styles.css`, `core.js`, `app.js`, testy Node.
 - `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, migracja, CLI, MCP.
 - `family_vault_mcp.py` — samodzielny punkt wejścia MCP.
 - `tests/` — testy Python i testy UI z danymi syntetycznymi.
@@ -72,13 +80,14 @@ Nie ma tu:
 
 ## Szybki start
 
-### UI (Faza 2)
+### UI (Faza 3)
 
-Otwórz `app/index.html` w Chrome/Edge. Nie uruchamiaj serwera i nie hostuj pliku w chmurze.
+Otwórz `app/index.html` w Chrome/Edge albo skorzystaj z hostowanej wersji statycznej (same pliki UI, bez danych). Kod UI nie zawiera danych użytkownika; dane pozostają w wybranym katalogu vaulta.
 
-1. Kliknij **Otwórz katalog vaulta** i wskaż prywatny katalog vaulta.
+1. Kliknij **Otwórz katalog vaulta** i wskaż prywatny katalog vaulta. Aplikacja poprosi o prawo zapisu.
 2. Jeśli przeglądarka nie udostępnia File System Access API (Firefox/Safari) albo odmówi dostępu, użyj **Wybierz katalog (fallback)** lub **Otwórz ZIP**.
 3. Vault musi zawierać `family-vault.json` i katalog `dossiers/` z plikami `.md`.
+4. Edytuj osoby, relacje, wydarzenia, źródła i dokumenty. Zapisz jawnie przyciskiem **Zapisz**. W trybie ZIP przycisk nazywa się **Eksportuj ZIP**.
 
 Przykład struktury vaulta:
 
@@ -89,7 +98,7 @@ Przykład struktury vaulta:
     d_<id>.md
 ```
 
-UI jest tylko do odczytu. Nie modyfikuje plików i nie zapisuje danych w przeglądarce.
+Aplikacja nie zapisuje danych w `localStorage`/`IndexedDB`. W trybie katalogu zmiany trafiają wyłącznie do plików vaulta po kliknięciu **Zapisz**.
 
 ### Testy
 
@@ -177,6 +186,7 @@ Decyzje architektoniczne:
 - [ADR 0004 — brak danych osobowych w repozytorium](docs/decisions/0004-no-personal-data-in-repository.md)
 - [ADR 0005 — domyślny dostęp agentów tylko do odczytu](docs/decisions/0005-ai-read-only-by-default.md)
 - [ADR 0006 — bezserwerowy UI tylko do odczytu](docs/decisions/0006-read-only-browser-ui.md)
+- [ADR 0007 — edytowalny UI w przeglądarce](docs/decisions/0007-editable-browser-ui.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
