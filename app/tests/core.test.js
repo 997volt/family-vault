@@ -327,6 +327,16 @@ test("reads a deflated ZIP and extracts a vault", async () => {
   assert.equal(JSON.parse(extracted.indexText).schema, core.SCHEMA);
 });
 
+test("writes a stored ZIP that can be read back", async () => {
+  const archive = core.writeZip(new Map([
+    ["family-vault.json", "{\"schema\":\"family-vault/2\"}"],
+    ["dossiers/d_example.md", CONTENT],
+  ]));
+  const entries = await core.readZip(archive);
+  assert.equal(new TextDecoder().decode(entries.get("family-vault.json")), "{\"schema\":\"family-vault/2\"}");
+  assert.equal(new TextDecoder().decode(entries.get("dossiers/d_example.md")), CONTENT);
+});
+
 test("rejects unsafe ZIP paths", async () => {
   const zip = buildZip([["../evil.txt", "no"]]);
   await assert.rejects(() => core.readZip(zip), /unsafe ZIP entry/);

@@ -1,5 +1,5 @@
 /*
- * Family Vault — browser core (Phase 2, read-only).
+ * Family Vault — browser core (Phase 2–3: validation, rendering, ZIP read/write).
  *
  * This file contains no user data. It provides normalization, validation,
  * tree layout, safe Markdown rendering, search helpers, and a small ZIP reader.
@@ -1000,6 +1000,123 @@
     return entries;
   }
 
+  let crcTable = null;
+
+  function getCrcTable() {
+    if (crcTable) return crcTable;
+    crcTable = new Uint32Array(256);
+    for (let byte = 0; byte < 256; byte += 1) {
+      let value = byte;
+      for (let bit = 0; bit < 8; bit += 1) {
+        value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
+      }
+      crcTable[byte] = value >>> 0;
+    }
+    return crcTable;
+  }
+
+  function crc32(bytes) {
+    const table = getCrcTable();
+    let crc = 0xffffffff;
+    for (const byte of bytes) {
+      crc = table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  /**
+   * Create a minimal stored ZIP. Used for the browser's in-memory export mode.
+   * The archive is intentionally uncompressed and does not support ZIP64.
+   */
+  function writeZip(entries) {
+    const source = entries instanceof Map ? entries : new Map(Object.entries(entries || {}));
+    if (source.size > 0xffff) throw new Error("ZIP: too many entries");
+    const now = new Date();
+    const dosTime = ((now.getHours() & 0x1f) << 11) |
+      ((now.getMinutes() & 0x3f) << 5) |
+      ((Math.floor(now.getSeconds() / 2)) & 0x1f);
+    const dosDate = (((now.getFullYear() - 1980) & 0x7f) << 9) |
+      (((now.getMonth() + 1) & 0x0f) << 5) |
+      (now.getDate() & 0x1f);
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+    for (const name of [...source.keys()].sort()) {
+      const raw = source.get(name);
+      const data = raw instanceof Uint8Array ? raw : new TextEncoder().encode(String(raw));
+      if (data.length > 0xffffffff) throw new Error("ZIP: entry too large");
+      const nameBytes = new TextEncoder().encode(name);
+      if (nameBytes.length > 0xffff) throw new Error("ZIP: name too long");
+      const checksum = crc32(data);
+      const local = new Uint8Array(30 + nameBytes.length);
+      const localView = new DataView(local.buffer);
+      localView.setUint32(0, 0x04034b50, true);
+      localView.setUint16(4, 20, true);
+      localView.setUint16(6, 0x0800, true);
+      localView.setUint16(8, 0, true);
+      localView.setUint16(10, dosTime, true);
+      localView.setUint16(12, dosDate, true);
+      localView.setUint32(14, checksum, true);
+      localView.setUint32(18, data.length, true);
+      localView.setUint32(22, data.length, true);
+      localView.setUint16(26, nameBytes.length, true);
+      localView.setUint16(28, 0, true);
+      local.set(nameBytes, 30);
+      localParts.push(local, data);
+
+      const central = new Uint8Array(46 + nameBytes.length);
+      const centralView = new DataView(central.buffer);
+      centralView.setUint32(0, 0x02014b50, true);
+      centralView.setUint16(4, 20, true);
+      centralView.setUint16(6, 20, true);
+      centralView.setUint16(8, 0x0800, true);
+      centralView.setUint16(10, 0, true);
+      centralView.setUint16(12, dosTime, true);
+      centralView.setUint16(14, dosDate, true);
+      centralView.setUint32(16, checksum, true);
+      centralView.setUint32(20, data.length, true);
+      centralView.setUint32(24, data.length, true);
+      centralView.setUint16(28, nameBytes.length, true);
+      centralView.setUint16(30, 0, true);
+      centralView.setUint16(32, 0, true);
+      centralView.setUint16(34, 0, true);
+      centralView.setUint16(36, 0, true);
+      centralView.setUint32(38, 0, true);
+      centralView.setUint32(42, offset, true);
+      central.set(nameBytes, 46);
+      centralParts.push(central);
+      offset += local.length + data.length;
+    }
+    const centralDirectory = new Uint8Array(centralParts.reduce((sum, part) => sum + part.length, 0));
+    let centralOffset = 0;
+    for (const part of centralParts) {
+      centralDirectory.set(part, centralOffset);
+      centralOffset += part.length;
+    }
+    const end = new Uint8Array(22);
+    const endView = new DataView(end.buffer);
+    endView.setUint32(0, 0x06054b50, true);
+    endView.setUint16(4, 0, true);
+    endView.setUint16(6, 0, true);
+    endView.setUint16(8, source.size, true);
+    endView.setUint16(10, source.size, true);
+    endView.setUint32(12, centralDirectory.length, true);
+    endView.setUint32(16, offset, true);
+    endView.setUint16(20, 0, true);
+    return concatBytes([...localParts, centralDirectory, end]);
+  }
+
+  function concatBytes(parts) {
+    const total = parts.reduce((sum, part) => sum + part.length, 0);
+    const output = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {
+      output.set(part, offset);
+      offset += part.length;
+    }
+    return output;
+  }
+
   function extractVaultFromEntries(entries) {
     const candidates = [...entries.keys()].filter(
       (path) => path === "family-vault.json" || path.endsWith("/family-vault.json")
@@ -1060,6 +1177,7 @@
     sha256Hex,
     decodeUtf8,
     readZip,
+    writeZip,
     extractVaultFromEntries,
   };
 

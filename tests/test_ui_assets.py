@@ -25,7 +25,21 @@ class UiAssetTests(unittest.TestCase):
         app_js = (APP_ROOT / "app.js").read_text(encoding="utf-8")
         html_ids = set(re.findall(r'id="([^"]+)"', html))
         referenced = set(re.findall(r'\$\("([^"]+)"\)', app_js))
-        self.assertEqual(referenced - html_ids, set())
+        # Modal fields and the dialog save button are created dynamically.
+        dynamic = {
+            "dialogSave",
+            "pe_notes",
+            "ee_description",
+            "se_citation",
+            "se_notes",
+            "re_type",
+            "re_notes",
+            "re_qualifier_field",
+            "re_status_field",
+            "de_content",
+            "de_preview",
+        }
+        self.assertEqual(referenced - html_ids - dynamic, set())
 
     def test_ui_has_no_browser_persistence_or_network_calls(self) -> None:
         forbidden = ("localStorage", "sessionStorage", "indexedDB", "fetch(", "XMLHttpRequest", "WebSocket")
