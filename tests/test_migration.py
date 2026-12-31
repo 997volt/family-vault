@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +12,8 @@ from family_vault.schema import LEGACY_SCHEMA, SCHEMA
 from family_vault.storage import Vault, VaultError
 
 from tests.helpers import SAMPLE_CONTENT, sample_index
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def legacy_index() -> dict:
@@ -72,6 +76,32 @@ class MigrationTests(unittest.TestCase):
             source.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
             with self.assertRaises(VaultError):
                 migrate_legacy(source, root / "new-vault")
+
+    def test_migration_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "legacy.json"
+            source.write_text(json.dumps(legacy_index(), ensure_ascii=False), encoding="utf-8")
+            destination = root / "new-vault"
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "family_vault.migration",
+                    "--legacy",
+                    str(source),
+                    "--vault",
+                    str(destination),
+                ],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            summary = json.loads(completed.stdout)
+            self.assertEqual(summary["dossiers"], 1)
+            self.assertTrue(Vault(destination).validate()["ok"])
 
 
 if __name__ == "__main__":
