@@ -1,0 +1,1068 @@
+/*
+ * Family Vault — browser core (Phase 2, read-only).
+ *
+ * This file contains no user data. It provides normalization, validation,
+ * tree layout, safe Markdown rendering, search helpers, and a small ZIP reader.
+ * It is intentionally dependency-free and works in browsers and Node.js.
+ */
+(function (global) {
+  "use strict";
+
+  const SCHEMA = "family-vault/2";
+  const CONFIDENCE = new Set(["confirmed", "probable", "hypothesis", "unknown"]);
+  const SEX = new Set(["M", "F", "X", "U"]);
+  const PARENT_QUALIFIER = new Set(["biological", "adoptive", "step", "foster", "unknown"]);
+  const SPOUSE_STATUS = new Set(["married", "partner", "divorced", "widowed", "unknown"]);
+  const DATE_QUALIFIER = new Set(["exact", "approx", "before", "after", "unknown"]);
+  const EVENT_TYPES = new Set([
+    "residence",
+    "education",
+    "military",
+    "occupation",
+    "transport",
+    "migration",
+    "other",
+  ]);
+  const DOSSIER_KINDS = new Set(["biography", "research", "document", "interview", "other"]);
+  const PRIVACY = new Set(["private", "family", "public"]);
+  const ID_PATTERNS = {
+    person: /^p_[A-Za-z0-9][A-Za-z0-9_-]*$/,
+    relationship: /^r_[A-Za-z0-9][A-Za-z0-9_-]*$/,
+    event: /^e_[A-Za-z0-9][A-Za-z0-9_-]*$/,
+    source: /^s_[A-Za-z0-9][A-Za-z0-9_-]*$/,
+    dossier: /^d_[A-Za-z0-9][A-Za-z0-9_-]*$/,
+  };
+  const HASH_RE = /^sha256:[0-9a-f]{64}$/;
+  const TEXT_ENCODER = new TextEncoder();
+  const TREE_CARD_WIDTH = 240;
+  const TREE_CARD_HEIGHT = 108;
+  const TREE_HGAP = 28;
+  const TREE_VGAP = 72;
+
+  function isObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function isInt(value) {
+    return typeof value === "number" && Number.isInteger(value);
+  }
+
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }[char]));
+  }
+
+  function stringList(value) {
+    if (value === null || value === undefined) return [];
+    if (typeof value === "string") {
+      return value.split(",").map((item) => item.trim()).filter(Boolean);
+    }
+    if (Array.isArray(value)) return value.map((item) => String(item));
+    throw new Error("expected a list of strings");
+  }
+
+  function normalizeDate(value) {
+    if (value === null || value === undefined) return null;
+    if (typeof value === "string") value = { text: value };
+    if (!isObject(value)) throw new Error("date must be an object or a string");
+    const out = clone(value);
+    out.text = String(out.text == null ? "" : out.text);
+    for (const field of ["year", "month", "day"]) {
+      if (out[field] === undefined || out[field] === null || out[field] === "") {
+        out[field] = null;
+      }
+    }
+    out.qualifier = out.qualifier || "unknown";
+    if (
+      !out.text &&
+      out.year === null &&
+      out.month === null &&
+      out.day === null
+    ) {
+      return null;
+    }
+    return out;
+  }
+
+  function normalizeEvent(value) {
+    if (value === null || value === undefined) return null;
+    if (typeof value === "string") value = { date: value };
+    if (!isObject(value)) throw new Error("event must be an object");
+    const out = clone(value);
+    out.date = normalizeDate(out.date);
+    out.place = String(out.place == null ? "" : out.place);
+    out.note = String(out.note == null ? "" : out.note);
+    if (!out.date && !out.place && !out.note) return null;
+    return out;
+  }
+
+  function normalizeEventRecord(value) {
+    if (!isObject(value)) throw new Error("event record must be an object");
+    const out = clone(value);
+    out.id = String(out.id == null ? "" : out.id);
+    out.personId = String(out.personId == null ? "" : out.personId);
+    out.type = out.type || "other";
+    out.date = normalizeDate(out.date);
+    for (const field of ["title", "description", "place"]) {
+      out[field] = String(out[field] == null ? "" : out[field]);
+    }
+    out.sources = stringList(out.sources);
+    out.confidence = out.confidence || "unknown";
+    return out;
+  }
+
+  function normalizePerson(value) {
+    if (!isObject(value)) throw new Error("person must be an object");
+    const out = clone(value);
+    out.id = String(out.id == null ? "" : out.id);
+    out.displayName = String(out.displayName == null ? "" : out.displayName);
+    out.altNames = stringList(out.altNames);
+    out.sex = out.sex || "U";
+    out.birth = normalizeEvent(out.birth);
+    out.death = normalizeEvent(out.death);
+    out.burial = normalizeEvent(out.burial);
+    out.occupations = stringList(out.occupations);
+    out.notes = String(out.notes == null ? "" : out.notes);
+    out.sources = stringList(out.sources);
+    out.confidence = out.confidence || "unknown";
+    return out;
+  }
+
+  function normalizeRelationship(value) {
+    if (!isObject(value)) throw new Error("relationship must be an object");
+    const out = clone(value);
+    out.id = String(out.id == null ? "" : out.id);
+    out.type = out.type;
+    out.confidence = out.confidence || "unknown";
+    out.notes = String(out.notes == null ? "" : out.notes);
+    out.sources = stringList(out.sources);
+    if (out.type === "parent-child") {
+      out.parent = String(out.parent == null ? "" : out.parent);
+      out.child = String(out.child == null ? "" : out.child);
+      out.qualifier = out.qualifier || "unknown";
+    } else if (out.type === "spouse") {
+      out.personA = String(out.personA == null ? "" : out.personA);
+      out.personB = String(out.personB == null ? "" : out.personB);
+      out.status = out.status || "unknown";
+    }
+    return out;
+  }
+
+  function normalizeSource(value) {
+    if (!isObject(value)) throw new Error("source must be an object");
+    const out = clone(value);
+    out.id = String(out.id == null ? "" : out.id);
+    for (const field of [
+      "title",
+      "author",
+      "publication",
+      "date",
+      "url",
+      "citation",
+      "accessed",
+      "notes",
+    ]) {
+      out[field] = String(out[field] == null ? "" : out[field]);
+    }
+    return out;
+  }
+
+  function normalizeDossier(value) {
+    if (!isObject(value)) throw new Error("dossier must be an object");
+    const out = clone(value);
+    out.id = String(out.id == null ? "" : out.id);
+    out.kind = out.kind || "other";
+    out.title = String(out.title == null ? "" : out.title);
+    out.subjectIds = stringList(out.subjectIds);
+    out.file = String(out.file == null ? "" : out.file);
+    out.sources = stringList(out.sources);
+    out.tags = stringList(out.tags);
+    out.confidence = out.confidence || "unknown";
+    out.privacy = out.privacy || "private";
+    out.contentHash = String(out.contentHash == null ? "" : out.contentHash);
+    out.sizeBytes = out.sizeBytes == null ? 0 : out.sizeBytes;
+    out.createdAt = String(out.createdAt == null ? "" : out.createdAt);
+    out.updatedAt = String(out.updatedAt == null ? "" : out.updatedAt);
+    return out;
+  }
+
+  function normalizeIndex(raw) {
+    if (!isObject(raw)) throw new Error("index must be an object");
+    if (raw.schema !== SCHEMA) {
+      throw new Error(`unsupported schema ${raw.schema === undefined ? "(missing)" : JSON.stringify(raw.schema)}; expected ${SCHEMA}`);
+    }
+    const out = clone(raw);
+    out.schema = SCHEMA;
+    out.revision = out.revision === undefined || out.revision === null ? 0 : out.revision;
+    if (out.meta === undefined || out.meta === null) out.meta = {};
+    else if (!isObject(out.meta)) throw new Error("meta must be an object");
+    for (const field of ["title", "description", "createdAt", "updatedAt"]) {
+      if (out.meta[field] === undefined || out.meta[field] === null) out.meta[field] = "";
+    }
+    const normalizers = {
+      people: normalizePerson,
+      relationships: normalizeRelationship,
+      events: normalizeEventRecord,
+      sources: normalizeSource,
+      dossiers: normalizeDossier,
+    };
+    for (const [key, normalizer] of Object.entries(normalizers)) {
+      const value = out[key];
+      if (value === undefined || value === null) out[key] = [];
+      else if (!Array.isArray(value)) throw new Error(`${key} must be a list`);
+      else out[key] = value.map(normalizer);
+    }
+    return out;
+  }
+
+  function checkDate(date, label, errors) {
+    if (date === null || date === undefined) return;
+    if (!isObject(date)) {
+      errors.push(`${label}: expected an object`);
+      return;
+    }
+    if (typeof date.text !== "string") errors.push(`${label}.text: expected a string`);
+    if (!DATE_QUALIFIER.has(date.qualifier)) {
+      errors.push(`${label}.qualifier: expected one of ${[...DATE_QUALIFIER].join(", ")}`);
+    }
+    let typesOk = true;
+    for (const field of ["year", "month", "day"]) {
+      const value = date[field];
+      if (value === null || value === undefined) continue;
+      if (!isInt(value)) {
+        errors.push(`${label}.${field}: expected an integer or null`);
+        typesOk = false;
+      }
+    }
+    if (!typesOk) return;
+    const { year, month, day } = date;
+    if (year === null && (month !== null || day !== null)) {
+      errors.push(`${label}: month/day require a year`);
+    }
+    if (day !== null && month === null) errors.push(`${label}: day requires a month`);
+    if (year !== null && (year < 1 || year > 2200)) {
+      errors.push(`${label}.year: expected 1..2200`);
+    }
+    if (month !== null && (month < 1 || month > 12)) {
+      errors.push(`${label}.month: expected 1..12`);
+    }
+    if (day !== null && (day < 1 || day > 31)) {
+      errors.push(`${label}.day: expected 1..31`);
+    }
+    if (year && month && day) {
+      const dateObject = new Date(Date.UTC(year, month - 1, day));
+      if (
+        dateObject.getUTCFullYear() !== year ||
+        dateObject.getUTCMonth() !== month - 1 ||
+        dateObject.getUTCDate() !== day
+      ) {
+        errors.push(`${label}: invalid calendar date`);
+      }
+    }
+    if (!date.text && year === null && month === null && day === null) {
+      errors.push(`${label}: empty date object`);
+    }
+  }
+
+  function checkLifeEvent(value, label, errors) {
+    if (value === null || value === undefined) return;
+    if (!isObject(value)) {
+      errors.push(`${label}: expected an object or null`);
+      return;
+    }
+    checkDate(value.date, `${label}.date`, errors);
+    if (typeof value.place !== "string") errors.push(`${label}.place: expected a string`);
+    if (typeof value.note !== "string") errors.push(`${label}.note: expected a string`);
+  }
+
+  function checkSources(item, label, sourceIds, errors) {
+    if (!Array.isArray(item.sources)) {
+      errors.push(`${label}: sources must be a list`);
+      return;
+    }
+    item.sources.forEach((sourceId, index) => {
+      if (typeof sourceId !== "string") {
+        errors.push(`${label}.sources[${index}]: expected a string`);
+      } else if (!sourceIds.has(sourceId)) {
+        errors.push(`${label}: unknown source ${JSON.stringify(sourceId)}`);
+      }
+    });
+  }
+
+  function checkId(value, kind, label, seen, errors) {
+    if (typeof value !== "string" || !ID_PATTERNS[kind].test(value)) {
+      errors.push(`${label}: invalid ${kind} id ${JSON.stringify(value)}`);
+      return;
+    }
+    if (seen.has(value)) errors.push(`${label}: duplicate id ${JSON.stringify(value)}`);
+    seen.add(value);
+  }
+
+  /**
+   * Validate a normalized index plus optional dossier contents and hashes.
+   *
+   * files: Map<path, text>
+   * hashes: Map<path, "sha256:..."> (entries with null mean "not checked")
+   */
+  function validateIndex(index, files, hashes) {
+    const fileMap = files instanceof Map ? files : new Map();
+    const hashMap = hashes instanceof Map ? hashes : new Map();
+    const errors = [];
+    const warnings = [];
+    if (!isObject(index)) return { ok: false, errors: ["index must be an object"], warnings: [] };
+    if (index.schema !== SCHEMA) errors.push(`schema: expected ${JSON.stringify(SCHEMA)}`);
+    if (!isInt(index.revision) || index.revision < 0) {
+      errors.push("revision: expected a non-negative integer");
+    }
+    if (!isObject(index.meta)) {
+      errors.push("meta: expected an object");
+    } else {
+      for (const field of ["title", "description", "createdAt", "updatedAt"]) {
+        if (typeof index.meta[field] !== "string") {
+          errors.push(`meta.${field}: expected a string`);
+        }
+      }
+    }
+    const collections = {};
+    for (const key of ["people", "relationships", "events", "sources", "dossiers"]) {
+      if (!Array.isArray(index[key])) {
+        errors.push(`${key}: expected a list`);
+        collections[key] = [];
+      } else {
+        collections[key] = index[key];
+      }
+    }
+    const people = collections.people.filter(isObject);
+    const sources = collections.sources.filter(isObject);
+    const relationships = collections.relationships.filter(isObject);
+    const events = collections.events.filter(isObject);
+    const dossiers = collections.dossiers.filter(isObject);
+    for (const [key, collection] of Object.entries(collections)) {
+      collection.forEach((item, position) => {
+        if (!isObject(item)) errors.push(`${key}[${position}]: expected an object`);
+      });
+    }
+
+    const pids = new Set();
+    const sids = new Set();
+    const rids = new Set();
+    const eids = new Set();
+    const dids = new Set();
+    for (const item of people) checkId(item.id, "person", "person", pids, errors);
+    for (const item of relationships) checkId(item.id, "relationship", "relationship", rids, errors);
+    for (const item of events) checkId(item.id, "event", "event", eids, errors);
+    for (const item of sources) checkId(item.id, "source", "source", sids, errors);
+    for (const item of dossiers) checkId(item.id, "dossier", "dossier", dids, errors);
+
+    for (const source of sources) {
+      const label = `source ${source.id}`;
+      if (typeof source.title !== "string" || !source.title.trim()) {
+        errors.push(`${label}.title: must not be empty`);
+      }
+      for (const field of ["author", "publication", "date", "url", "citation", "accessed", "notes"]) {
+        if (typeof source[field] !== "string") errors.push(`${label}.${field}: expected a string`);
+      }
+    }
+
+    for (const person of people) {
+      const label = `person ${person.id}`;
+      if (typeof person.displayName !== "string" || !person.displayName.trim()) {
+        errors.push(`${label}.displayName: must not be empty`);
+      }
+      if (!Array.isArray(person.altNames)) errors.push(`${label}.altNames: expected a list of strings`);
+      if (!SEX.has(person.sex)) errors.push(`${label}.sex: expected one of ${[...SEX].join(", ")}`);
+      if (!CONFIDENCE.has(person.confidence)) {
+        errors.push(`${label}.confidence: expected one of ${[...CONFIDENCE].join(", ")}`);
+      }
+      checkLifeEvent(person.birth, `${label}.birth`, errors);
+      checkLifeEvent(person.death, `${label}.death`, errors);
+      checkLifeEvent(person.burial, `${label}.burial`, errors);
+      if (!Array.isArray(person.occupations)) errors.push(`${label}.occupations: expected a list of strings`);
+      if (typeof person.notes !== "string") errors.push(`${label}.notes: expected a string`);
+      checkSources(person, label, sids, errors);
+    }
+
+    const parentPairs = new Set();
+    const spousePairs = new Set();
+    for (const relationship of relationships) {
+      const label = `relationship ${relationship.id}`;
+      if (!CONFIDENCE.has(relationship.confidence)) {
+        errors.push(`${label}.confidence: expected one of ${[...CONFIDENCE].join(", ")}`);
+      }
+      if (typeof relationship.notes !== "string") errors.push(`${label}.notes: expected a string`);
+      checkSources(relationship, label, sids, errors);
+      if (relationship.type === "parent-child") {
+        const parent = relationship.parent;
+        const child = relationship.child;
+        if (!pids.has(parent)) errors.push(`${label}: unknown parent ${JSON.stringify(parent)}`);
+        if (!pids.has(child)) errors.push(`${label}: unknown child ${JSON.stringify(child)}`);
+        if (parent === child) errors.push(`${label}: a person cannot be their own parent`);
+        if (!PARENT_QUALIFIER.has(relationship.qualifier)) {
+          errors.push(`${label}.qualifier: expected one of ${[...PARENT_QUALIFIER].join(", ")}`);
+        }
+        const pair = `${parent}>${child}`;
+        if (parentPairs.has(pair)) errors.push(`${label}: duplicate parent-child relationship`);
+        parentPairs.add(pair);
+      } else if (relationship.type === "spouse") {
+        const personA = relationship.personA;
+        const personB = relationship.personB;
+        if (!pids.has(personA)) errors.push(`${label}: unknown personA ${JSON.stringify(personA)}`);
+        if (!pids.has(personB)) errors.push(`${label}: unknown personB ${JSON.stringify(personB)}`);
+        if (personA === personB) errors.push(`${label}: a person cannot be their own spouse`);
+        if (!SPOUSE_STATUS.has(relationship.status)) {
+          errors.push(`${label}.status: expected one of ${[...SPOUSE_STATUS].join(", ")}`);
+        }
+        const pair = [personA, personB].sort().join("<->");
+        if (spousePairs.has(pair)) errors.push(`${label}: duplicate spouse relationship`);
+        spousePairs.add(pair);
+      } else {
+        errors.push(`${label}.type: expected 'parent-child' or 'spouse'`);
+      }
+    }
+
+    const adjacency = new Map();
+    for (const relationship of relationships) {
+      if (relationship.type !== "parent-child") continue;
+      if (!pids.has(relationship.parent) || !pids.has(relationship.child)) continue;
+      if (!adjacency.has(relationship.parent)) adjacency.set(relationship.parent, []);
+      adjacency.get(relationship.parent).push(relationship.child);
+    }
+    const visiting = new Set();
+    const visited = new Set();
+    function visit(personId) {
+      if (visited.has(personId)) return;
+      visiting.add(personId);
+      for (const child of adjacency.get(personId) || []) {
+        if (visiting.has(child)) {
+          errors.push(`parent-child cycle involving ${JSON.stringify(child)}`);
+        } else if (!visited.has(child)) {
+          visit(child);
+        }
+      }
+      visiting.delete(personId);
+      visited.add(personId);
+    }
+    for (const personId of pids) {
+      if (!visited.has(personId)) visit(personId);
+    }
+
+    for (const event of events) {
+      const label = `event ${event.id}`;
+      if (typeof event.personId !== "string" || !event.personId) {
+        errors.push(`${label}.personId: must not be empty`);
+      } else if (!pids.has(event.personId)) {
+        errors.push(`${label}: unknown person ${JSON.stringify(event.personId)}`);
+      }
+      if (!EVENT_TYPES.has(event.type)) {
+        errors.push(`${label}.type: expected one of ${[...EVENT_TYPES].join(", ")}`);
+      }
+      checkDate(event.date, `${label}.date`, errors);
+      for (const field of ["title", "description", "place"]) {
+        if (typeof event[field] !== "string") errors.push(`${label}.${field}: expected a string`);
+      }
+      if (!CONFIDENCE.has(event.confidence)) {
+        errors.push(`${label}.confidence: expected one of ${[...CONFIDENCE].join(", ")}`);
+      }
+      checkSources(event, label, sids, errors);
+    }
+
+    for (const dossier of dossiers) {
+      const label = `dossier ${dossier.id}`;
+      if (!DOSSIER_KINDS.has(dossier.kind)) {
+        errors.push(`${label}.kind: expected one of ${[...DOSSIER_KINDS].join(", ")}`);
+      }
+      if (typeof dossier.title !== "string" || !dossier.title.trim()) {
+        errors.push(`${label}.title: must not be empty`);
+      }
+      if (!Array.isArray(dossier.subjectIds)) errors.push(`${label}.subjectIds: expected a list of strings`);
+      else {
+        for (const subjectId of dossier.subjectIds) {
+          if (typeof subjectId !== "string") errors.push(`${label}.subjectIds: expected strings`);
+          else if (!pids.has(subjectId)) errors.push(`${label}: unknown subject ${JSON.stringify(subjectId)}`);
+        }
+      }
+      const expectedFile = `dossiers/${dossier.id}.md`;
+      if (dossier.file !== expectedFile) {
+        errors.push(`${label}.file: expected ${JSON.stringify(expectedFile)}`);
+      }
+      checkSources(dossier, label, sids, errors);
+      if (!Array.isArray(dossier.tags)) errors.push(`${label}.tags: expected a list of strings`);
+      if (!CONFIDENCE.has(dossier.confidence)) {
+        errors.push(`${label}.confidence: expected one of ${[...CONFIDENCE].join(", ")}`);
+      }
+      if (!PRIVACY.has(dossier.privacy)) {
+        errors.push(`${label}.privacy: expected one of ${[...PRIVACY].join(", ")}`);
+      }
+      if (Object.prototype.hasOwnProperty.call(dossier, "content")) {
+        errors.push(`${label}: inline content is not allowed in variant B`);
+      }
+      if (typeof dossier.contentHash !== "string" || !HASH_RE.test(dossier.contentHash)) {
+        errors.push(`${label}.contentHash: expected sha256:<64 hex characters>`);
+      }
+      if (!isInt(dossier.sizeBytes) || dossier.sizeBytes < 0) {
+        errors.push(`${label}.sizeBytes: expected a non-negative integer`);
+      }
+      if (typeof dossier.createdAt !== "string") errors.push(`${label}.createdAt: expected a string`);
+      if (typeof dossier.updatedAt !== "string") errors.push(`${label}.updatedAt: expected a string`);
+    }
+
+    const referencedFiles = new Set();
+    for (const dossier of dossiers) {
+      const expectedFile = `dossiers/${dossier.id}.md`;
+      if (dossier.file !== expectedFile) continue;
+      referencedFiles.add(expectedFile);
+      if (!fileMap.has(expectedFile)) {
+        errors.push(`${dossier.id}: missing dossier file ${expectedFile}`);
+        continue;
+      }
+      const content = fileMap.get(expectedFile);
+      const byteLength = TEXT_ENCODER.encode(content).length;
+      if (dossier.sizeBytes !== byteLength) {
+        warnings.push(`${dossier.id}: sizeBytes does not match file size`);
+      }
+      const computed = hashMap.get(expectedFile);
+      if (computed && computed !== dossier.contentHash) {
+        warnings.push(`${dossier.id}: contentHash does not match file content`);
+      }
+    }
+    for (const path of fileMap.keys()) {
+      if (path.startsWith("dossiers/") && path.endsWith(".md") && !referencedFiles.has(path)) {
+        warnings.push(`orphan dossier file: ${path}`);
+      }
+    }
+
+    return { ok: errors.length === 0, errors, warnings };
+  }
+
+  function formatDate(date) {
+    if (!date) return "?";
+    if (date.text) return date.text;
+    if (date.year !== null && date.year !== undefined) {
+      const prefix =
+        date.qualifier === "approx" ? "ok. " :
+        date.qualifier === "before" ? "przed " :
+        date.qualifier === "after" ? "po " : "";
+      return prefix + date.year;
+    }
+    return "?";
+  }
+
+  function lifeDates(person) {
+    return `ur. ${formatDate(person.birth && person.birth.date)} · zm. ${formatDate(person.death && person.death.date)}`;
+  }
+
+  function formatEventDate(date) {
+    return formatDate(date);
+  }
+
+  function sortPeople(people) {
+    return [...people].sort((a, b) =>
+      String(a.displayName || "").localeCompare(String(b.displayName || ""), "pl")
+    );
+  }
+
+  function defaultRootId(index) {
+    if (!index.people.length) return null;
+    const parented = new Set(
+      index.relationships
+        .filter((relationship) => relationship.type === "parent-child")
+        .map((relationship) => relationship.child)
+    );
+    const roots = index.people.filter((person) => !parented.has(person.id));
+    const namedRoots = roots.filter((person) => !/^NN\b/i.test(String(person.displayName || "").trim()));
+    const namedAll = index.people.filter((person) => !/^NN\b/i.test(String(person.displayName || "").trim()));
+    const pool = namedRoots.length ? namedRoots : (namedAll.length ? namedAll : roots);
+    const children = new Map();
+    for (const relationship of index.relationships) {
+      if (relationship.type !== "parent-child") continue;
+      if (!children.has(relationship.parent)) children.set(relationship.parent, []);
+      children.get(relationship.parent).push(relationship.child);
+    }
+    function descendants(personId) {
+      const seen = new Set([personId]);
+      const queue = [personId];
+      let count = 0;
+      while (queue.length) {
+        const current = queue.shift();
+        for (const child of children.get(current) || []) {
+          if (!seen.has(child)) {
+            seen.add(child);
+            count += 1;
+            queue.push(child);
+          }
+        }
+      }
+      return count;
+    }
+    return [...pool].sort((a, b) => {
+      const byDescendants = descendants(b.id) - descendants(a.id);
+      if (byDescendants !== 0) return byDescendants;
+      return String(a.displayName || "").localeCompare(String(b.displayName || ""), "pl");
+    })[0].id;
+  }
+
+  function buildTree(index, rootId) {
+    const children = new Map();
+    for (const relationship of index.relationships) {
+      if (relationship.type !== "parent-child") continue;
+      if (!children.has(relationship.parent)) children.set(relationship.parent, new Set());
+      children.get(relationship.parent).add(relationship.child);
+    }
+    const people = new Map(index.people.map((person) => [person.id, person]));
+    const visited = new Set();
+    function build(id) {
+      if (visited.has(id)) return null;
+      visited.add(id);
+      const childIds = [...(children.get(id) || [])].filter((childId) => people.has(childId));
+      childIds.sort((a, b) => {
+        const pa = people.get(a);
+        const pb = people.get(b);
+        return (
+          ((pa.birth && pa.birth.date && pa.birth.date.year) || 9999) -
+          ((pb.birth && pb.birth.date && pb.birth.date.year) || 9999) ||
+          String(pa.displayName || "").localeCompare(String(pb.displayName || ""), "pl")
+        );
+      });
+      return {
+        id,
+        children: childIds.map(build).filter(Boolean),
+      };
+    }
+    const root = people.has(rootId) ? build(rootId) : null;
+    return root;
+  }
+
+  function layoutTree(index, rootId) {
+    if (!rootId) return null;
+    const root = buildTree(index, rootId);
+    if (!root) return null;
+    function measure(node) {
+      const childrenWidth = node.children.reduce((sum, child) => sum + measure(child), 0);
+      const gaps = Math.max(0, node.children.length - 1) * TREE_HGAP;
+      node.width = Math.max(TREE_CARD_WIDTH, childrenWidth + gaps);
+      return node.width;
+    }
+    function place(node, centerX, y) {
+      node.cx = centerX;
+      node.y = y;
+      if (!node.children.length) return;
+      const total = node.children.reduce((sum, child) => sum + child.width, 0) +
+        (node.children.length - 1) * TREE_HGAP;
+      let cursor = centerX - total / 2;
+      for (const child of node.children) {
+        place(child, cursor + child.width / 2, y + TREE_CARD_HEIGHT + TREE_VGAP);
+        cursor += child.width + TREE_HGAP;
+      }
+    }
+    measure(root);
+    place(root, 30 + root.width / 2, 30);
+    const nodes = [];
+    let maxY = 0;
+    function collect(node) {
+      nodes.push(node);
+      maxY = Math.max(maxY, node.y + TREE_CARD_HEIGHT);
+      node.children.forEach(collect);
+    }
+    collect(root);
+    const width = root.width + 60;
+    const height = maxY + 30;
+    const paths = [];
+    for (const node of nodes) {
+      if (!node.children.length) continue;
+      const barY = node.y + TREE_CARD_HEIGHT + TREE_VGAP / 2;
+      paths.push(`M ${node.cx} ${node.y + TREE_CARD_HEIGHT} L ${node.cx} ${barY}`);
+      if (node.children.length > 1) {
+        paths.push(
+          `M ${node.children[0].cx} ${barY} L ${node.children[node.children.length - 1].cx} ${barY}`
+        );
+      }
+      for (const child of node.children) {
+        paths.push(`M ${child.cx} ${barY} L ${child.cx} ${child.y}`);
+      }
+    }
+    return { width, height, nodes, paths };
+  }
+
+  function searchPeople(index, query) {
+    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const people = sortPeople(index.people);
+    if (!tokens.length) return people;
+    return people.filter((person) => {
+      const places = [];
+      for (const field of ["birth", "death", "burial"]) {
+        const event = person[field];
+        if (event) places.push(String(event.place || ""));
+      }
+      const haystack = [
+        person.displayName,
+        ...(person.altNames || []),
+        ...(person.occupations || []),
+        person.notes || "",
+        ...places,
+      ].join(" ").toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }
+
+  function searchDossiers(index, files, query) {
+    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const dossiers = [...index.dossiers].sort((a, b) =>
+      String(a.title || "").localeCompare(String(b.title || ""), "pl")
+    );
+    if (!tokens.length) return dossiers.map((metadata) => ({ ...metadata, snippet: "" }));
+    const result = [];
+    for (const metadata of dossiers) {
+      const content = files.has(metadata.file) ? files.get(metadata.file) : "";
+      const haystack = [metadata.title, ...(metadata.tags || []), content].join(" ").toLowerCase();
+      if (!tokens.every((token) => haystack.includes(token))) continue;
+      const lower = content.toLowerCase();
+      const positions = tokens.map((token) => lower.indexOf(token)).filter((position) => position >= 0);
+      const position = positions.length ? Math.min(...positions) : 0;
+      const start = Math.max(0, position - 80);
+      const end = Math.min(content.length, position + 160);
+      result.push({ ...metadata, snippet: content.slice(start, end).replace(/\s+/g, " ").trim() });
+    }
+    return result;
+  }
+
+  function safeUrl(url) {
+    const value = String(url || "").trim();
+    return /^(https?:\/\/|mailto:)/i.test(value) ? value : "";
+  }
+
+  function inlineMarkdown(text) {
+    let value = escapeHtml(text);
+    value = value.replace(/`([^`]+)`/g, "<code>$1</code>");
+    value = value.replace(
+      /\[\[(s_[A-Za-z0-9_-]+)\]\]/g,
+      '<span class="citation" data-source-id="$1">[$1]</span>'
+    );
+    value = value.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+      if (!/^(https?:\/\/|mailto:)/i.test(url)) return label;
+      return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    });
+    value = value.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    value = value.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+    return value;
+  }
+
+  function splitTableRow(line) {
+    let value = line.trim();
+    if (value.startsWith("|")) value = value.slice(1);
+    if (value.endsWith("|")) value = value.slice(0, -1);
+    return value.split("|").map((cell) => cell.trim());
+  }
+
+  function isTableSeparator(line) {
+    return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+  }
+
+  function renderMarkdown(markdown) {
+    const lines = String(markdown == null ? "" : markdown).replace(/\r\n?/g, "\n").split("\n");
+    const html = [];
+    let paragraph = [];
+    let listType = null;
+    let listItems = [];
+    function flushParagraph() {
+      if (paragraph.length) {
+        html.push(`<p>${inlineMarkdown(paragraph.join(" "))}</p>`);
+        paragraph = [];
+      }
+    }
+    function flushList() {
+      if (listType) {
+        html.push(
+          `<${listType}>${listItems.map((item) => `<li>${inlineMarkdown(item)}</li>`).join("")}</${listType}>`
+        );
+        listType = null;
+        listItems = [];
+      }
+    }
+    let index = 0;
+    while (index < lines.length) {
+      const line = lines[index];
+      const trimmed = line.trim();
+      if (trimmed.startsWith("```")) {
+        flushParagraph();
+        flushList();
+        index += 1;
+        const code = [];
+        while (index < lines.length && !lines[index].trim().startsWith("```")) {
+          code.push(lines[index]);
+          index += 1;
+        }
+        if (index < lines.length) index += 1;
+        html.push(`<pre><code>${escapeHtml(code.join("\n"))}</code></pre>`);
+        continue;
+      }
+      if (
+        line.includes("|") &&
+        index + 1 < lines.length &&
+        isTableSeparator(lines[index + 1])
+      ) {
+        flushParagraph();
+        flushList();
+        const headers = splitTableRow(line);
+        index += 2;
+        const rows = [];
+        while (index < lines.length && lines[index].includes("|") && !isTableSeparator(lines[index])) {
+          const cells = splitTableRow(lines[index]);
+          while (cells.length < headers.length) cells.push("");
+          rows.push(cells.slice(0, headers.length));
+          index += 1;
+        }
+        const head = headers.map((cell) => `<th>${inlineMarkdown(cell)}</th>`).join("");
+        const body = rows
+          .map((cells) => `<tr>${cells.map((cell) => `<td>${inlineMarkdown(cell)}</td>`).join("")}</tr>`)
+          .join("");
+        html.push(`<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`);
+        continue;
+      }
+      if (!trimmed) {
+        flushParagraph();
+        flushList();
+        index += 1;
+        continue;
+      }
+      const heading = line.match(/^(#{1,6})\s+(.*)$/);
+      if (heading) {
+        flushParagraph();
+        flushList();
+        const level = heading[1].length;
+        html.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+        index += 1;
+        continue;
+      }
+      if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+        flushParagraph();
+        flushList();
+        html.push("<hr>");
+        index += 1;
+        continue;
+      }
+      const unordered = line.match(/^\s*[-*+]\s+(.*)$/);
+      if (unordered) {
+        flushParagraph();
+        if (listType && listType !== "ul") flushList();
+        listType = "ul";
+        listItems.push(unordered[1]);
+        index += 1;
+        continue;
+      }
+      const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (ordered) {
+        flushParagraph();
+        if (listType && listType !== "ol") flushList();
+        listType = "ol";
+        listItems.push(ordered[1]);
+        index += 1;
+        continue;
+      }
+      const quote = line.match(/^\s*>\s?(.*)$/);
+      if (quote) {
+        flushParagraph();
+        flushList();
+        const quoted = [quote[1]];
+        index += 1;
+        while (index < lines.length) {
+          const next = lines[index].match(/^\s*>\s?(.*)$/);
+          if (!next) break;
+          quoted.push(next[1]);
+          index += 1;
+        }
+        html.push(`<blockquote><p>${inlineMarkdown(quoted.join(" "))}</p></blockquote>`);
+        continue;
+      }
+      if (listType) flushList();
+      paragraph.push(trimmed);
+      index += 1;
+    }
+    flushParagraph();
+    flushList();
+    return html.join("\n");
+  }
+
+  async function sha256Hex(bytes) {
+    if (!global.crypto || !global.crypto.subtle) {
+      throw new Error("Web Crypto is not available");
+    }
+    const digest = await global.crypto.subtle.digest("SHA-256", bytes);
+    return "sha256:" + [...new Uint8Array(digest)]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  function decodeUtf8(bytes) {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  }
+
+  function toUint8Array(input) {
+    if (input instanceof Uint8Array) return input;
+    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    if (ArrayBuffer.isView(input)) {
+      return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    }
+    throw new Error("expected an ArrayBuffer or Uint8Array");
+  }
+
+  async function inflateRaw(bytes) {
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error("This browser does not support ZIP deflate decompression");
+    }
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+
+  function validateZipPath(name) {
+    if (!name || name.startsWith("/") || name.includes("\\") || /^[A-Za-z]:/.test(name)) {
+      throw new Error(`unsafe ZIP entry: ${name}`);
+    }
+    const parts = name.split("/");
+    if (parts.some((part) => part === ".." || part === ".")) {
+      throw new Error(`unsafe ZIP entry: ${name}`);
+    }
+  }
+
+  async function readZip(input) {
+    const bytes = toUint8Array(input);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let eocd = -1;
+    for (let offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65557); offset -= 1) {
+      if (view.getUint32(offset, true) === 0x06054b50) {
+        eocd = offset;
+        break;
+      }
+    }
+    if (eocd < 0) throw new Error("ZIP: end of central directory not found");
+    const entryCount = view.getUint16(eocd + 10, true);
+    const directorySize = view.getUint32(eocd + 12, true);
+    const directoryOffset = view.getUint32(eocd + 16, true);
+    if (
+      entryCount === 0xffff ||
+      directorySize === 0xffffffff ||
+      directoryOffset === 0xffffffff
+    ) {
+      throw new Error("ZIP64 archives are not supported");
+    }
+    if (directoryOffset + directorySize > bytes.length) {
+      throw new Error("ZIP: central directory is out of bounds");
+    }
+    const entries = new Map();
+    let offset = directoryOffset;
+    for (let entryIndex = 0; entryIndex < entryCount; entryIndex += 1) {
+      if (view.getUint32(offset, true) !== 0x02014b50) {
+        throw new Error("ZIP: invalid central directory entry");
+      }
+      const flags = view.getUint16(offset + 8, true);
+      const method = view.getUint16(offset + 10, true);
+      const compressedSize = view.getUint32(offset + 20, true);
+      const uncompressedSize = view.getUint32(offset + 24, true);
+      const nameLength = view.getUint16(offset + 28, true);
+      const extraLength = view.getUint16(offset + 30, true);
+      const commentLength = view.getUint16(offset + 32, true);
+      const localOffset = view.getUint32(offset + 42, true);
+      if (flags & 0x0001) throw new Error("ZIP: encrypted entries are not supported");
+      if (
+        compressedSize === 0xffffffff ||
+        uncompressedSize === 0xffffffff ||
+        localOffset === 0xffffffff
+      ) {
+        throw new Error("ZIP64 entries are not supported");
+      }
+      const nameBytes = bytes.subarray(offset + 46, offset + 46 + nameLength);
+      const name = new TextDecoder("utf-8", { fatal: true }).decode(nameBytes);
+      offset += 46 + nameLength + extraLength + commentLength;
+      if (name.endsWith("/")) continue;
+      validateZipPath(name);
+      if (entries.has(name)) throw new Error(`ZIP: duplicate entry ${name}`);
+      if (view.getUint32(localOffset, true) !== 0x04034b50) {
+        throw new Error(`ZIP: invalid local header for ${name}`);
+      }
+      const localNameLength = view.getUint16(localOffset + 26, true);
+      const localExtraLength = view.getUint16(localOffset + 28, true);
+      const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+      const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+      let data;
+      if (method === 0) data = compressed.slice();
+      else if (method === 8) data = await inflateRaw(compressed);
+      else throw new Error(`ZIP: unsupported compression method ${method} for ${name}`);
+      entries.set(name, data);
+    }
+    return entries;
+  }
+
+  function extractVaultFromEntries(entries) {
+    const candidates = [...entries.keys()].filter(
+      (path) => path === "family-vault.json" || path.endsWith("/family-vault.json")
+    );
+    if (candidates.length !== 1) {
+      throw new Error("ZIP must contain exactly one family-vault.json");
+    }
+    const indexPath = candidates[0];
+    const prefix = indexPath.slice(0, -"family-vault.json".length);
+    if (prefix && !prefix.endsWith("/")) {
+      throw new Error("family-vault.json must be at the archive root or inside one folder");
+    }
+    const indexText = decodeUtf8(entries.get(indexPath));
+    const files = new Map();
+    for (const [path, bytes] of entries) {
+      if (!path.startsWith(prefix + "dossiers/")) continue;
+      const relative = path.slice(prefix.length);
+      if (!relative.endsWith(".md")) continue;
+      const text = decodeUtf8(bytes);
+      files.set(relative, { text, bytes });
+    }
+    const displayName = prefix
+      ? prefix.replace(/\/$/, "").split("/").pop()
+      : "ZIP vault";
+    return { indexText, files, name: displayName };
+  }
+
+  const api = {
+    SCHEMA,
+    CONFIDENCE,
+    SEX,
+    EVENT_TYPES,
+    DOSSIER_KINDS,
+    TREE_CARD_WIDTH,
+    TREE_CARD_HEIGHT,
+    TREE_HGAP,
+    TREE_VGAP,
+    escapeHtml,
+    normalizeDate,
+    normalizeEvent,
+    normalizeEventRecord,
+    normalizePerson,
+    normalizeRelationship,
+    normalizeSource,
+    normalizeDossier,
+    normalizeIndex,
+    validateIndex,
+    formatDate,
+    lifeDates,
+    formatEventDate,
+    sortPeople,
+    defaultRootId,
+    layoutTree,
+    searchPeople,
+    searchDossiers,
+    safeUrl,
+    renderMarkdown,
+    sha256Hex,
+    decodeUtf8,
+    readZip,
+    extractVaultFromEntries,
+  };
+
+  global.FamilyVaultCore = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

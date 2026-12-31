@@ -1,0 +1,333 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const zlib = require("node:zlib");
+const core = require("../core.js");
+
+const CONTENT = "Synthetic dossier content.\n";
+
+async function makeFixture() {
+  const contentHash = await core.sha256Hex(new TextEncoder().encode(CONTENT));
+  const index = {
+    schema: core.SCHEMA,
+    revision: 2,
+    meta: {
+      title: "Synthetic vault",
+      description: "Fixture used by tests only.",
+      createdAt: "2000-01-01T00:00:00+00:00",
+      updatedAt: "2000-01-01T00:00:00+00:00",
+    },
+    people: [
+      {
+        id: "p_one",
+        displayName: "Person A",
+        altNames: [],
+        sex: "U",
+        birth: null,
+        death: null,
+        burial: null,
+        occupations: [],
+        notes: "Synthetic person A.",
+        sources: ["s_one"],
+        confidence: "unknown",
+      },
+      {
+        id: "p_two",
+        displayName: "Person B",
+        altNames: [],
+        sex: "U",
+        birth: null,
+        death: null,
+        burial: null,
+        occupations: [],
+        notes: "Synthetic person B.",
+        sources: [],
+        confidence: "unknown",
+      },
+    ],
+    sources: [
+      {
+        id: "s_one",
+        title: "Synthetic source",
+        author: "",
+        publication: "",
+        date: "",
+        url: "",
+        citation: "",
+        accessed: "",
+        notes: "",
+      },
+    ],
+    relationships: [
+      {
+        id: "r_one",
+        type: "parent-child",
+        parent: "p_one",
+        child: "p_two",
+        qualifier: "unknown",
+        confidence: "unknown",
+        notes: "",
+        sources: [],
+      },
+    ],
+    events: [
+      {
+        id: "e_one",
+        personId: "p_one",
+        type: "other",
+        date: null,
+        title: "Synthetic event",
+        description: "",
+        place: "",
+        sources: [],
+        confidence: "unknown",
+      },
+    ],
+    dossiers: [
+      {
+        id: "d_example",
+        kind: "biography",
+        title: "Example dossier",
+        subjectIds: ["p_one"],
+        file: "dossiers/d_example.md",
+        sources: ["s_one"],
+        tags: [],
+        confidence: "unknown",
+        privacy: "private",
+        contentHash: contentHash,
+        sizeBytes: new TextEncoder().encode(CONTENT).length,
+        createdAt: "2000-01-01T00:00:00+00:00",
+        updatedAt: "2000-01-01T00:00:00+00:00",
+      },
+    ],
+  };
+  return {
+    index,
+    files: new Map([["dossiers/d_example.md", CONTENT]]),
+    hashes: new Map([["dossiers/d_example.md", contentHash]]),
+  };
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function buildZip(entries) {
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, content] of entries) {
+    const nameBytes = Buffer.from(name);
+    const data = Buffer.from(content);
+    const compressed = zlib.deflateRawSync(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(0, 10);
+    local.writeUInt16LE(0, 12);
+    local.writeUInt32LE(0, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    local.writeUInt16LE(0, 28);
+    chunks.push(local, nameBytes, compressed);
+    const header = Buffer.alloc(46);
+    header.writeUInt32LE(0x02014b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(20, 6);
+    header.writeUInt16LE(0, 8);
+    header.writeUInt16LE(8, 10);
+    header.writeUInt16LE(0, 12);
+    header.writeUInt16LE(0, 14);
+    header.writeUInt32LE(0, 16);
+    header.writeUInt32LE(compressed.length, 20);
+    header.writeUInt32LE(data.length, 24);
+    header.writeUInt16LE(nameBytes.length, 28);
+    header.writeUInt16LE(0, 30);
+    header.writeUInt16LE(0, 32);
+    header.writeUInt16LE(0, 34);
+    header.writeUInt16LE(0, 36);
+    header.writeUInt32LE(0, 38);
+    header.writeUInt32LE(offset, 42);
+    central.push(header, nameBytes);
+    offset += local.length + nameBytes.length + compressed.length;
+  }
+  const centralBytes = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralBytes.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(0, 20);
+  return Buffer.concat([...chunks, centralBytes, end]);
+}
+
+test("normalizes a valid index and fills optional defaults", () => {
+  const result = core.normalizeIndex({
+    schema: core.SCHEMA,
+    people: [{ id: "p_one", displayName: "Person A" }],
+  });
+  assert.equal(result.revision, 0);
+  assert.deepEqual(result.events, []);
+  assert.deepEqual(result.dossiers, []);
+  assert.equal(result.people[0].sex, "U");
+  assert.equal(result.people[0].confidence, "unknown");
+});
+
+test("rejects an unsupported schema", () => {
+  assert.throws(() => core.normalizeIndex({ schema: "family-vault/999" }), /unsupported schema/);
+});
+
+test("validates a synthetic variant B fixture", async () => {
+  const fixture = await makeFixture();
+  const report = core.validateIndex(fixture.index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, true, JSON.stringify(report));
+  assert.deepEqual(report.errors, []);
+});
+
+test("detects duplicate ids and missing references", async () => {
+  const fixture = await makeFixture();
+  const index = clone(fixture.index);
+  index.people.push(clone(index.people[0]));
+  index.people[1].sources = ["s_missing"];
+  const report = core.validateIndex(index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, false);
+  assert.ok(report.errors.some((error) => error.includes("duplicate id")));
+  assert.ok(report.errors.some((error) => error.includes("unknown source")));
+});
+
+test("detects parent-child cycles", async () => {
+  const fixture = await makeFixture();
+  const index = clone(fixture.index);
+  index.relationships.push({
+    id: "r_two",
+    type: "parent-child",
+    parent: "p_two",
+    child: "p_one",
+    qualifier: "unknown",
+    confidence: "unknown",
+    notes: "",
+    sources: [],
+  });
+  const report = core.validateIndex(index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, false);
+  assert.ok(report.errors.some((error) => error.includes("cycle")));
+});
+
+test("detects invalid dates and inline dossier content", async () => {
+  const fixture = await makeFixture();
+  const index = clone(fixture.index);
+  index.people[0].birth = {
+    date: { text: "", year: 2000, month: 2, day: 30, qualifier: "exact" },
+    place: "",
+    note: "",
+  };
+  index.dossiers[0].content = "inline";
+  const report = core.validateIndex(index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, false);
+  assert.ok(report.errors.some((error) => error.includes("calendar date")));
+  assert.ok(report.errors.some((error) => error.includes("inline content")));
+});
+
+test("reports missing files, hash mismatch, and orphan files", async () => {
+  const fixture = await makeFixture();
+  const missing = core.validateIndex(
+    fixture.index,
+    new Map(),
+    new Map()
+  );
+  assert.equal(missing.ok, false);
+  assert.ok(missing.errors.some((error) => error.includes("missing dossier file")));
+
+  const changedFiles = new Map(fixture.files);
+  changedFiles.set("dossiers/d_example.md", "changed content\n");
+  const changedHashes = new Map(fixture.hashes);
+  changedHashes.set("dossiers/d_example.md", "sha256:" + "0".repeat(64));
+  const changed = core.validateIndex(fixture.index, changedFiles, changedHashes);
+  assert.equal(changed.ok, true, JSON.stringify(changed));
+  assert.ok(changed.warnings.some((warning) => warning.includes("contentHash")));
+
+  const orphanFiles = new Map(fixture.files);
+  orphanFiles.set("dossiers/d_orphan.md", "orphan\n");
+  const orphan = core.validateIndex(fixture.index, orphanFiles, fixture.hashes);
+  assert.ok(orphan.warnings.some((warning) => warning.includes("orphan")));
+});
+
+test("layoutTree returns positioned nodes and paths", async () => {
+  const fixture = await makeFixture();
+  const layout = core.layoutTree(fixture.index, "p_one");
+  assert.equal(layout.nodes.length, 2);
+  assert.ok(layout.nodes[0].y < layout.nodes[1].y);
+  assert.ok(layout.paths.length >= 2);
+  assert.ok(layout.width > core.TREE_CARD_WIDTH);
+  assert.equal(core.defaultRootId(fixture.index), "p_one");
+});
+
+test("renders Markdown safely, including tables and citations", () => {
+  const markdown = [
+    "# Heading",
+    "",
+    "A **bold** paragraph with [[s_one]] and [link](https://example.com).",
+    "",
+    "| A | B |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "",
+    "- one",
+    "- two",
+    "",
+    "```",
+    "<script>alert(1)</script>",
+    "```",
+  ].join("\n");
+  const html = core.renderMarkdown(markdown);
+  assert.ok(html.includes("<h1>Heading</h1>"));
+  assert.ok(html.includes("<strong>bold</strong>"));
+  assert.ok(html.includes("data-source-id=\"s_one\""));
+  assert.ok(html.includes("<table>"));
+  assert.ok(html.includes("<ul>"));
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.ok(!html.includes("<script>alert(1)</script>"));
+});
+
+test("does not render javascript links", () => {
+  const html = core.renderMarkdown("[click](javascript:alert(1))");
+  assert.ok(html.includes("click"));
+  assert.ok(!html.includes("<a "));
+});
+
+test("search helpers find synthetic people and dossiers", async () => {
+  const fixture = await makeFixture();
+  assert.equal(core.searchPeople(fixture.index, "person a")[0].id, "p_one");
+  const dossiers = core.searchDossiers(
+    fixture.index,
+    new Map([["dossiers/d_example.md", CONTENT]]),
+    "synthetic"
+  );
+  assert.equal(dossiers[0].id, "d_example");
+});
+
+test("reads a deflated ZIP and extracts a vault", async () => {
+  const fixture = await makeFixture();
+  const zip = buildZip([
+    ["vault/family-vault.json", JSON.stringify(fixture.index)],
+    ["vault/dossiers/d_example.md", CONTENT],
+  ]);
+  const entries = await core.readZip(zip);
+  assert.ok(entries.has("vault/family-vault.json"));
+  const extracted = core.extractVaultFromEntries(entries);
+  assert.equal(extracted.name, "vault");
+  assert.equal(extracted.files.get("dossiers/d_example.md").text, CONTENT);
+  assert.equal(JSON.parse(extracted.indexText).schema, core.SCHEMA);
+});
+
+test("rejects unsafe ZIP paths", async () => {
+  const zip = buildZip([["../evil.txt", "no"]]);
+  await assert.rejects(() => core.readZip(zip), /unsafe ZIP entry/);
+});
