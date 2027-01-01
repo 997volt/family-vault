@@ -441,10 +441,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command in WRITE_COMMANDS:
             if args.command == "export-zip":
+                privacy = args.privacy
+                if args.hide_private and privacy == "private":
+                    privacy = "family"
                 result = export_vault_zip(
                     vault,
                     args.output,
-                    privacy=args.privacy,
+                    privacy=privacy,
                     redact=args.redact,
                 )
             elif args.command == "import-zip":

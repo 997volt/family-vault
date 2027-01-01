@@ -48,7 +48,7 @@ Przykładowa konfiguracja klienta MCP (ścieżki są placeholderami):
 - `--vault <dir>` jest wymagane.
 - `--read-only` blokuje wszystkie operacje zapisu; `--allow-write` je włącza. Te dwie flagi są wzajemnie wykluczające.
 - `--profile reader|editor|admin` wybiera poziom uprawnień; `--allow-write` bez profilu oznacza `admin`.
-- `--hide-private` ukrywa dokumenty i media z `privacy: private`, blokuje ich odczyt/modyfikację oraz `export-index`.
+- `--hide-private` ukrywa dokumenty i media z `privacy: private`, blokuje ich odczyt/modyfikację oraz `export-index`. W `export-zip` ogranicza eksport do `family`, czyli pomija prywatne dokumenty i media.
 
 Przykłady (placeholder, uruchamiane z katalogu repozytorium):
 

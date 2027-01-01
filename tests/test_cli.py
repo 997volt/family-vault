@@ -538,6 +538,26 @@ class CliTests(unittest.TestCase):
             self.assertIn("hide-private", json.loads(index.stderr)["error"])
 
 
+    def test_hide_private_limits_zip_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            archive = root / "filtered.zip"
+            completed = run_cli(
+                vault.root,
+                "--profile",
+                "admin",
+                "--hide-private",
+                "export-zip",
+                "--output",
+                str(archive),
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            result = json.loads(completed.stdout)
+            self.assertEqual(result["privacy"], "family")
+            self.assertIn("d_example", result["omitted"]["dossiers"])
+
+
 
 if __name__ == "__main__":
     unittest.main()
