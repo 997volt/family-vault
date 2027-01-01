@@ -401,6 +401,19 @@ test("search helpers find synthetic people and dossiers", async () => {
   assert.equal(dossiers[0].id, "d_example");
 });
 
+test("search folds Polish diacritics", async () => {
+  const fixture = await makeFixture();
+  fixture.index.people[0].displayName = "Łukasz Żółć";
+  fixture.index.people[0].notes = "Mieszkał w Łodzi";
+  const files = new Map([["dossiers/d_example.md", "Pobyt w Łodzi\n"]]);
+  assert.equal(core.searchPeople(fixture.index, "lukasz zolc")[0].id, "p_one");
+  const dossiers = core.searchDossiers(fixture.index, files, "lodz");
+  assert.equal(dossiers[0].id, "d_example");
+  const result = core.searchAll(fixture.index, files, "lodz");
+  assert.ok(result.people.some((person) => person.id === "p_one"));
+  assert.ok(result.dossiers.some((dossier) => dossier.id === "d_example"));
+});
+
 test("searchAll includes dossier content and other entity groups", async () => {
   const fixture = await makeFixture();
   const result = core.searchAll(

@@ -935,8 +935,16 @@
     return { width, height, nodes, paths };
   }
 
+  function foldSearchText(value) {
+    return String(value == null ? "" : value)
+      .toLowerCase()
+      .replace(/ł/g, "l")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+  }
+
   function searchPeople(index, query) {
-    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
     const people = sortPeople(index.people);
     if (!tokens.length) return people;
     return people.filter((person) => {
@@ -945,19 +953,19 @@
         const event = person[field];
         if (event) places.push(String(event.place || ""));
       }
-      const haystack = [
+      const haystack = foldSearchText([
         person.displayName,
         ...(person.altNames || []),
         ...(person.occupations || []),
         person.notes || "",
         ...places,
-      ].join(" ").toLowerCase();
+      ].join(" "));
       return tokens.every((token) => haystack.includes(token));
     });
   }
 
   function searchDossiers(index, files, query) {
-    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
     const dossiers = [...index.dossiers].sort((a, b) =>
       String(a.title || "").localeCompare(String(b.title || ""), "pl")
     );
@@ -965,9 +973,9 @@
     const result = [];
     for (const metadata of dossiers) {
       const content = files.has(metadata.file) ? files.get(metadata.file) : "";
-      const haystack = [metadata.title, ...(metadata.tags || []), content].join(" ").toLowerCase();
+      const haystack = foldSearchText([metadata.title, ...(metadata.tags || []), content].join(" "));
       if (!tokens.every((token) => haystack.includes(token))) continue;
-      const lower = content.toLowerCase();
+      const lower = foldSearchText(content);
       const positions = tokens.map((token) => lower.indexOf(token)).filter((position) => position >= 0);
       const position = positions.length ? Math.min(...positions) : 0;
       const start = Math.max(0, position - 80);
@@ -978,7 +986,7 @@
   }
 
   function buildSearchIndex(index, files) {
-    const lower = (value) => String(value == null ? "" : value).toLowerCase();
+    const lower = (value) => foldSearchText(value);
     const people = sortPeople(index.people).map((person) => {
       const places = [];
       for (const field of ["birth", "death", "burial"]) {
@@ -1030,7 +1038,7 @@
   }
 
   function searchAll(index, files, query, prepared) {
-    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
     const cache = prepared || buildSearchIndex(index, files);
     const matches = (entry) => !tokens.length || tokens.every((token) => entry.haystack.includes(token));
     const people = cache.people.filter(matches).map((entry) => entry.item);
@@ -1044,7 +1052,7 @@
         continue;
       }
       const content = entry.content;
-      const lowerContent = content.toLowerCase();
+      const lowerContent = foldSearchText(content);
       const positions = tokens.map((token) => lowerContent.indexOf(token)).filter((position) => position >= 0);
       const position = positions.length ? Math.min(...positions) : 0;
       const start = Math.max(0, position - 80);
