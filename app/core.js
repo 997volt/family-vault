@@ -1564,7 +1564,7 @@
     const event = (prefix, value) => {
       const eventValue = isObject(value) ? value : {};
       const date = isObject(eventValue.date) ? eventValue.date : {};
-      return [prefix + "Date", date.text || "", prefix + "Year", date.year == null ? "" : date.year, prefix + "Qualifier", date.qualifier || "", prefix + "Place", eventValue.place || ""];
+      return [date.text || "", date.year == null ? "" : date.year, date.qualifier || "", eventValue.place || ""];
     };
     if (kind === "people") {
       lines.push(csvLine(["id", "displayName", "altNames", "sex", "birthDate", "birthYear", "birthQualifier", "birthPlace", "deathDate", "deathYear", "deathQualifier", "deathPlace", "burialDate", "burialYear", "burialQualifier", "burialPlace", "occupations", "notes", "sources", "confidence"]));

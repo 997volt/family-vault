@@ -460,6 +460,22 @@ test("exports CSV and GEDCOM from a vault index", async () => {
   assert.equal(parsedGedcom.families.length, 1);
 });
 
+test("exports people CSV rows with date values aligned to the header", async () => {
+  const fixture = await makeFixture();
+  fixture.index.people[0].birth = {
+    date: { text: "Synthetic date", year: 1900, qualifier: "approx" },
+    place: "Synthetic place",
+    note: "Synthetic note",
+  };
+  const csv = core.exportCsv(fixture.index, "people");
+  const parsed = core.parseCsv(csv);
+  assert.equal(parsed.rows[0].birthDate, "Synthetic date");
+  assert.equal(parsed.rows[0].birthYear, "1900");
+  assert.equal(parsed.rows[0].birthQualifier, "approx");
+  assert.equal(parsed.rows[0].birthPlace, "Synthetic place");
+  assert.equal(parsed.rows[0].displayName, "Person A");
+});
+
 test("builds and reuses a search index for a larger synthetic vault", async () => {
   const fixture = await makeFixture();
   const bigIndex = { ...fixture.index };
