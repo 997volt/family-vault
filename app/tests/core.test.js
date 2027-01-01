@@ -102,6 +102,7 @@ async function makeFixture() {
       },
     ],
     media: [],
+    research: [],
   };
   return {
     index,
@@ -277,6 +278,25 @@ test("layoutTree returns positioned nodes and paths", async () => {
   assert.ok(layout.paths.length >= 2);
   assert.ok(layout.width > core.TREE_CARD_WIDTH);
   assert.equal(core.defaultRootId(fixture.index), "p_one");
+});
+
+test("normalizes and validates research questions", async () => {
+  const fixture = await makeFixture();
+  fixture.index.research = [{
+    id: "q_one",
+    subjectIds: ["p_one"],
+    question: "Synthetic research question",
+    hypothesis: "Synthetic hypothesis",
+    status: "open",
+    notes: "",
+    sources: ["s_one"],
+    dossierIds: ["d_example"],
+    confidence: "unknown",
+    createdAt: "2000-01-01T00:00:00+00:00",
+    updatedAt: "2000-01-01T00:00:00+00:00",
+  }];
+  const report = core.validateIndex(fixture.index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, true, JSON.stringify(report));
 });
 
 test("validates media metadata and media files", async () => {

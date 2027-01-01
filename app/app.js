@@ -34,6 +34,12 @@
     unknown: "nieznane",
   };
   const PRIVACY_PL = { private: "prywatny", family: "rodzinny", public: "publiczny" };
+  const RESEARCH_STATUS_PL = {
+    open: "otwarte",
+    in_progress: "w toku",
+    resolved: "rozstrzygnięte",
+    rejected: "odrzucone",
+  };
   const DATEQ_PL = {
     exact: "dokładna",
     approx: "około",
@@ -63,6 +69,9 @@
     personSearch: "",
     searchQuery: "",
     mediaUrls: new Map(),
+    undoStack: [],
+    redoStack: [],
+    restoringHistory: false,
     dirty: false,
   };
   let toastTimer = null;
@@ -87,6 +96,18 @@
     $("btnStartFolder").addEventListener("click", openFolderPicker);
     $("btnNewVault").addEventListener("click", createNewVault);
     $("btnSave").addEventListener("click", saveVault);
+    $("btnUndo").addEventListener("click", undoVault);
+    $("btnRedo").addEventListener("click", redoVault);
+    document.addEventListener("keydown", (event) => {
+      if (!state.vault) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+      if ($("editorDialog").open) return;
+      const target = event.target;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      event.preventDefault();
+      if (event.shiftKey) redoVault();
+      else undoVault();
+    });
     $("btnNewPerson").addEventListener("click", () => openPersonEditor(null));
     $("btnClose").addEventListener("click", closeVault);
     $("zipInput").addEventListener("change", openZipFile);
@@ -152,6 +173,10 @@
     $("workspace").classList.toggle("hidden", !hasVault);
     $("btnClose").classList.toggle("hidden", !hasVault);
     $("btnSave").classList.toggle("hidden", !hasVault);
+    $("btnUndo").classList.toggle("hidden", !hasVault);
+    $("btnRedo").classList.toggle("hidden", !hasVault);
+    $("btnUndo").disabled = !hasVault || state.undoStack.length <= 1;
+    $("btnRedo").disabled = !hasVault || state.redoStack.length === 0;
     $("dirtyBadge").classList.toggle("hidden", !hasVault || !state.dirty);
     $("sourceBadge").classList.toggle("hidden", !hasVault);
     if (!hasVault) {
@@ -400,6 +425,7 @@
     state.selectedPersonId = state.rootId;
     state.zoom = 1;
     state.dirty = false;
+    resetHistory();
     clearStartError();
     render();
   }
@@ -421,6 +447,8 @@
     revokeMediaUrls();
     state.vault = null;
     state.dirty = false;
+    state.undoStack = [];
+    state.redoStack = [];
     state.tab = "tree";
     state.selectedPersonId = null;
     state.selectedDossierId = null;
@@ -723,6 +751,104 @@
     afterEdit();
   }
 
+  function deleteResearch(researchId) {
+    if (!state.vault) return;
+    const item = (state.vault.index.research || []).find((entry) => entry.id === researchId);
+    if (!item) return;
+    if (!window.confirm(`Usunąć badanie „${item.question || researchId}”?`)) return;
+    state.vault.index.research = (state.vault.index.research || []).filter((entry) => entry.id !== researchId);
+    afterEdit();
+  }
+
+  function openResearchEditor(researchId) {
+    const existing = researchId
+      ? (state.vault.index.research || []).find((item) => item.id === researchId)
+      : null;
+    if (researchId && !existing) return;
+    const research = existing || {
+      question: "",
+      hypothesis: "",
+      status: "open",
+      notes: "",
+      subjectIds: [],
+      sources: [],
+      dossierIds: [],
+      confidence: "unknown",
+    };
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><span>Pytanie badawcze</span><input id="re_question" value="${esc(research.question || "")}"></div>
+        <div class="field"><span>Status</span><select id="re_status">${selectOptions(Object.keys(RESEARCH_STATUS_PL), RESEARCH_STATUS_PL, research.status || "open")}</select></div>
+        <div class="field"><span>Pewność</span><select id="re_confidence">${selectOptions(Object.keys(CONF_PL), CONF_PL, research.confidence || "unknown")}</select></div>
+        <div class="field full"><span>Hipoteza</span><textarea id="re_hypothesis" rows="4">${esc(research.hypothesis || "")}</textarea></div>
+        <div class="field full"><span>Notatki</span><textarea id="re_notes_research" rows="4">${esc(research.notes || "")}</textarea></div>
+        <div class="field full"><span>Osoby</span>${subjectCheckboxes(research.subjectIds || [])}</div>
+        <div class="field full"><span>Źródła</span>${sourceCheckboxes(research.sources || [])}</div>
+        <div class="field full"><span>Dokumenty</span>${dossierCheckboxes(research.dossierIds || [])}</div>
+      </div>`;
+    openEditor(formShell(existing ? "Edytuj badanie" : "Nowe badanie", body, "Zapisz badanie"));
+    $("dialogSave").addEventListener("click", () => {
+      const question = textValue("re_question");
+      if (!question) {
+        window.alert("Pytanie badawcze jest wymagane.");
+        return;
+      }
+      const now = new Date().toISOString();
+      const updated = {
+        id: existing ? existing.id : uniqueId("q"),
+        question,
+        status: textValue("re_status"),
+        confidence: textValue("re_confidence"),
+        hypothesis: $("re_hypothesis").value,
+        notes: $("re_notes_research").value,
+        subjectIds: checkedValues("subjects"),
+        sources: checkedValues("sources"),
+        dossierIds: checkedValues("dossiers"),
+        createdAt: existing && existing.createdAt ? existing.createdAt : now,
+        updatedAt: now,
+      };
+      if (existing) {
+        Object.assign(existing, updated);
+      } else {
+        state.vault.index.research = state.vault.index.research || [];
+        state.vault.index.research.push(updated);
+      }
+      closeEditor();
+      afterEdit();
+    });
+  }
+
+  function renderResearchView() {
+    const items = [...(state.vault.index.research || [])].sort((a, b) =>
+      String(a.question || "").localeCompare(String(b.question || ""), "pl")
+    );
+    const newButton = '<button type="button" class="small primary" data-action="new-research">+ Nowe badanie</button>';
+    if (!items.length) {
+      return `<div class="panel"><div class="panel-head"><h2>Badania</h2>${newButton}</div><div class="empty"><strong>Brak pytań badawczych</strong>Dodaj pierwsze pytanie i hipotezę, aby uporządkować poszukiwania.</div></div>`;
+    }
+    const cards = items.map((item) => {
+      const subjects = (item.subjectIds || [])
+        .map((id) => state.vault.maps.people.get(id))
+        .filter(Boolean)
+        .map((person) => person.displayName || "NN")
+        .join(", ");
+      return `<article class="research-item">
+        <div class="research-head">
+          <h3>${esc(item.question)}</h3>
+          <span class="chip">${esc(RESEARCH_STATUS_PL[item.status] || item.status)}</span>
+        </div>
+        ${item.hypothesis ? `<p class="research-hypothesis">${esc(item.hypothesis)}</p>` : ""}
+        ${subjects ? `<div class="doc-meta">Osoby: ${esc(subjects)}</div>` : ""}
+        ${item.notes ? `<p class="note">${esc(item.notes)}</p>` : ""}
+        <div class="inline-actions">
+          <button type="button" class="small" data-action="edit-research" data-research-id="${esc(item.id)}">Edytuj</button>
+          <button type="button" class="small danger" data-action="delete-research" data-research-id="${esc(item.id)}">Usuń</button>
+        </div>
+      </article>`;
+    }).join("");
+    return `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} pytań</span>${newButton}</div><div class="research-list">${cards}</div></div>`;
+  }
+
   function renderMediaSection(dossierId) {
     const mediaItems = (state.vault.index.media || []).filter((item) => item.dossierId === dossierId);
     const rows = mediaItems.map((media) => {
@@ -816,6 +942,15 @@
       case "delete-media":
         if (dataset.mediaId) deleteMedia(dataset.mediaId);
         break;
+      case "new-research":
+        openResearchEditor(null);
+        break;
+      case "edit-research":
+        if (dataset.researchId) openResearchEditor(dataset.researchId);
+        break;
+      case "delete-research":
+        if (dataset.researchId) deleteResearch(dataset.researchId);
+        break;
       case "new-source":
         openSourceEditor(null);
         break;
@@ -842,8 +977,101 @@
     if (!state.vault) return;
     state.vault.maps = buildMaps(state.vault.index);
     refreshReport();
+    pushHistorySnapshot();
     state.dirty = true;
     render();
+  }
+
+  function snapshotVaultState() {
+    if (!state.vault) return null;
+    return {
+      index: clone(state.vault.index),
+      files: new Map([...state.vault.files].map(([path, entry]) => [
+        path,
+        {
+          text: entry.text,
+          bytes: entry.bytes ? new Uint8Array(entry.bytes) : new TextEncoder().encode(entry.text || ""),
+        },
+      ])),
+      hashes: new Map(state.vault.hashes),
+      deletedFiles: new Set(state.vault.deletedFiles),
+    };
+  }
+
+  function vaultMatchesBase() {
+    if (!state.vault) return true;
+    if (JSON.stringify(state.vault.index) !== JSON.stringify(state.vault.baseIndex)) return false;
+    if (state.vault.deletedFiles.size) return false;
+    if (state.vault.hashes.size !== state.vault.baseHashes.size) return false;
+    for (const [path, hash] of state.vault.hashes) {
+      if (state.vault.baseHashes.get(path) !== hash) return false;
+    }
+    return true;
+  }
+
+  function ensureSelectionValid() {
+    if (!state.vault) return;
+    const maps = state.vault.maps;
+    if (state.selectedPersonId && !maps.people.has(state.selectedPersonId)) {
+      state.rootId = Core.defaultRootId(state.vault.index);
+      state.selectedPersonId = state.rootId;
+    }
+    if (state.selectedDossierId && !maps.dossiers.has(state.selectedDossierId)) {
+      state.selectedDossierId = null;
+    }
+    if (state.selectedSourceId && !maps.sources.has(state.selectedSourceId)) {
+      state.selectedSourceId = null;
+    }
+  }
+
+  function restoreVaultSnapshot(snapshot) {
+    if (!snapshot || !state.vault) return;
+    state.restoringHistory = true;
+    revokeMediaUrls();
+    state.vault.index = clone(snapshot.index);
+    state.vault.files = new Map([...snapshot.files].map(([path, entry]) => [
+      path,
+      { text: entry.text, bytes: new Uint8Array(entry.bytes) },
+    ]));
+    state.vault.hashes = new Map(snapshot.hashes);
+    state.vault.deletedFiles = new Set(snapshot.deletedFiles);
+    state.vault.maps = buildMaps(state.vault.index);
+    refreshReport();
+    ensureSelectionValid();
+    state.dirty = !vaultMatchesBase();
+    render();
+    state.restoringHistory = false;
+  }
+
+  function resetHistory() {
+    if (!state.vault) {
+      state.undoStack = [];
+      state.redoStack = [];
+      return;
+    }
+    state.undoStack = [snapshotVaultState()];
+    state.redoStack = [];
+  }
+
+  function pushHistorySnapshot() {
+    if (!state.vault || state.restoringHistory) return;
+    state.undoStack.push(snapshotVaultState());
+    if (state.undoStack.length > 25) state.undoStack.shift();
+    state.redoStack = [];
+  }
+
+  function undoVault() {
+    if (!state.vault || state.undoStack.length <= 1) return;
+    const current = state.undoStack.pop();
+    state.redoStack.push(current);
+    restoreVaultSnapshot(state.undoStack[state.undoStack.length - 1]);
+  }
+
+  function redoVault() {
+    if (!state.vault || !state.redoStack.length) return;
+    const next = state.redoStack.pop();
+    state.undoStack.push(next);
+    restoreVaultSnapshot(next);
   }
 
   function deletePerson() {
@@ -860,6 +1088,12 @@
     });
     index.events = index.events.filter((event) => event.personId !== id);
     for (const dossier of index.dossiers) dossier.subjectIds = dossier.subjectIds.filter((subjectId) => subjectId !== id);
+    for (const media of index.media || []) {
+      if (media.personId === id) media.personId = "";
+    }
+    for (const research of index.research || []) {
+      research.subjectIds = (research.subjectIds || []).filter((subjectId) => subjectId !== id);
+    }
     state.rootId = Core.defaultRootId(index);
     state.selectedPersonId = state.rootId;
     state.selectedDossierId = null;
@@ -879,6 +1113,12 @@
     for (const relationship of index.relationships) relationship.sources = (relationship.sources || []).filter((id) => id !== sourceId);
     for (const event of index.events) event.sources = (event.sources || []).filter((id) => id !== sourceId);
     for (const dossier of index.dossiers) dossier.sources = (dossier.sources || []).filter((id) => id !== sourceId);
+    for (const research of index.research || []) {
+      research.sources = (research.sources || []).filter((id) => id !== sourceId);
+    }
+    for (const media of index.media || []) {
+      if (media.sourceId === sourceId) media.sourceId = "";
+    }
     state.selectedSourceId = null;
     afterEdit();
   }
@@ -887,7 +1127,7 @@
     if (!state.vault) return;
     const dossier = state.vault.maps.dossiers.get(dossierId);
     if (!dossier) return;
-    if (!window.confirm(`Usunąć dokument „${dossier.title || "(bez tytułu)"}” i jego plik Markdown? Kopia zostanie zachowana w backups/.`)) return;
+    if (!window.confirm(`Usunąć dokument „${dossier.title || "(bez tytułu)"}”, jego media i plik Markdown? Kopie zostaną zachowane w backups/.`)) return;
     const path = dossier.file;
     state.vault.index.dossiers = state.vault.index.dossiers.filter((item) => item.id !== dossierId);
     state.vault.files.delete(path);
@@ -909,6 +1149,9 @@
       }
     }
     state.vault.index.media = (state.vault.index.media || []).filter((item) => item.dossierId !== dossierId);
+    for (const research of state.vault.index.research || []) {
+      research.dossierIds = (research.dossierIds || []).filter((dossierRef) => dossierRef !== dossierId);
+    }
     state.selectedDossierId = null;
     afterEdit();
   }
@@ -942,6 +1185,7 @@
       ...index.sources.map((item) => item.id),
       ...index.dossiers.map((item) => item.id),
       ...(index.media || []).map((item) => item.id),
+      ...(index.research || []).map((item) => item.id),
     ]);
     let id;
     do {
@@ -987,6 +1231,16 @@
     if (!people.length) return '<div class="check-empty">Brak osób.</div>';
     return `<div class="check-grid">${people.map((person) =>
       `<label><input type="checkbox" name="${esc(name)}" value="${esc(person.id)}"${selectedIds.includes(person.id) ? " checked" : ""}>${esc(person.displayName || "NN")}</label>`
+    ).join("")}</div>`;
+  }
+
+  function dossierCheckboxes(selectedIds, name = "dossiers") {
+    const dossiers = [...state.vault.maps.dossiers.values()].sort((a, b) =>
+      String(a.title || "").localeCompare(String(b.title || ""), "pl")
+    );
+    if (!dossiers.length) return '<div class="check-empty">Brak dokumentów.</div>';
+    return `<div class="check-grid">${dossiers.map((dossier) =>
+      `<label><input type="checkbox" name="${esc(name)}" value="${esc(dossier.id)}"${selectedIds.includes(dossier.id) ? " checked" : ""}>${esc(dossier.title || "(bez tytułu)")}</label>`
     ).join("")}</div>`;
   }
 
@@ -1702,6 +1956,7 @@
     state.vault.baseHashes = new Map(state.vault.hashes);
     state.vault.deletedFiles.clear();
     state.dirty = false;
+    resetHistory();
     render();
     toast("Zapisano vault.");
   }
@@ -1765,6 +2020,7 @@
     state.vault.baseHashes = new Map(state.vault.hashes);
     state.vault.deletedFiles.clear();
     state.dirty = false;
+    resetHistory();
     render();
     toast("Pobrano nowy ZIP. Zastąp nim plik źródłowy.");
   }
@@ -1861,6 +2117,8 @@
       $("mainView").innerHTML = renderDocumentsView();
     } else if (state.tab === "sources") {
       $("mainView").innerHTML = renderSourcesView();
+    } else if (state.tab === "research") {
+      $("mainView").innerHTML = renderResearchView();
     } else if (state.tab === "search") {
       $("mainView").innerHTML = renderSearchView();
     } else {
@@ -2047,7 +2305,17 @@
           </button>`).join("")}</div>
       </section>`);
     }
-    const total = result.people.length + result.events.length + result.sources.length + result.dossiers.length;
+    if (result.research.length) {
+      sections.push(`<section class="search-group">
+        <h3>Badania <span class="muted">${result.research.length}</span></h3>
+        <div class="search-list">${result.research.map((item) => `
+          <button type="button" class="search-item" data-action="edit-research" data-research-id="${esc(item.id)}">
+            <span class="search-item-title">${esc(item.question || item.id)}</span>
+            <span class="search-item-meta">${esc(RESEARCH_STATUS_PL[item.status] || item.status)}${item.hypothesis ? " · " + esc(item.hypothesis) : ""}</span>
+          </button>`).join("")}</div>
+      </section>`);
+    }
+    const total = result.people.length + result.events.length + result.sources.length + result.dossiers.length + result.research.length;
     if (!total) {
       return `<div class="empty"><strong>Brak wyników</strong>Nie znaleziono dopasowań w osobach, wydarzeniach, źródłach ani treści dokumentów.</div>`;
     }

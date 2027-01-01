@@ -25,6 +25,7 @@
   ]);
   const DOSSIER_KINDS = new Set(["biography", "research", "document", "interview", "other"]);
   const MEDIA_KINDS = new Set(["image", "pdf", "audio", "video", "other"]);
+  const RESEARCH_STATUS = new Set(["open", "in_progress", "resolved", "rejected"]);
   const PRIVACY = new Set(["private", "family", "public"]);
   const ID_PATTERNS = {
     person: /^p_[A-Za-z0-9][A-Za-z0-9_-]*$/,
@@ -33,6 +34,7 @@
     source: /^s_[A-Za-z0-9][A-Za-z0-9_-]*$/,
     dossier: /^d_[A-Za-z0-9][A-Za-z0-9_-]*$/,
     media: /^m_[A-Za-z0-9][A-Za-z0-9_-]*$/,
+    research: /^q_[A-Za-z0-9][A-Za-z0-9_-]*$/,
   };
   const HASH_RE = /^sha256:[0-9a-f]{64}$/;
   const TEXT_ENCODER = new TextEncoder();
@@ -70,6 +72,7 @@
       sources: [],
       dossiers: [],
       media: [],
+      research: [],
     };
   }
 
@@ -229,6 +232,20 @@
     return out;
   }
 
+  function normalizeResearch(value) {
+    if (!isObject(value)) throw new Error("research must be an object");
+    const out = clone(value);
+    for (const field of ["id", "question", "hypothesis", "status", "notes", "confidence", "createdAt", "updatedAt"]) {
+      out[field] = String(out[field] == null ? "" : out[field]);
+    }
+    out.status = out.status || "open";
+    out.confidence = out.confidence || "unknown";
+    out.subjectIds = stringList(out.subjectIds);
+    out.sources = stringList(out.sources);
+    out.dossierIds = stringList(out.dossierIds);
+    return out;
+  }
+
   function normalizeIndex(raw) {
     if (!isObject(raw)) throw new Error("index must be an object");
     if (raw.schema !== SCHEMA) {
@@ -249,6 +266,7 @@
       sources: normalizeSource,
       dossiers: normalizeDossier,
       media: normalizeMedia,
+      research: normalizeResearch,
     };
     for (const [key, normalizer] of Object.entries(normalizers)) {
       const value = out[key];
@@ -368,7 +386,7 @@
       }
     }
     const collections = {};
-    for (const key of ["people", "relationships", "events", "sources", "dossiers", "media"]) {
+    for (const key of ["people", "relationships", "events", "sources", "dossiers", "media", "research"]) {
       if (!Array.isArray(index[key])) {
         errors.push(`${key}: expected a list`);
         collections[key] = [];
@@ -382,6 +400,7 @@
     const events = collections.events.filter(isObject);
     const dossiers = collections.dossiers.filter(isObject);
     const media = collections.media.filter(isObject);
+    const research = collections.research.filter(isObject);
     for (const [key, collection] of Object.entries(collections)) {
       collection.forEach((item, position) => {
         if (!isObject(item)) errors.push(`${key}[${position}]: expected an object`);
@@ -394,12 +413,14 @@
     const eids = new Set();
     const dids = new Set();
     const mids = new Set();
+    const qids = new Set();
     for (const item of people) checkId(item.id, "person", "person", pids, errors);
     for (const item of relationships) checkId(item.id, "relationship", "relationship", rids, errors);
     for (const item of events) checkId(item.id, "event", "event", eids, errors);
     for (const item of sources) checkId(item.id, "source", "source", sids, errors);
     for (const item of dossiers) checkId(item.id, "dossier", "dossier", dids, errors);
     for (const item of media) checkId(item.id, "media", "media", mids, errors);
+    for (const item of research) checkId(item.id, "research", "research", qids, errors);
 
     for (const source of sources) {
       const label = `source ${source.id}`;
@@ -581,6 +602,29 @@
       if (computed && computed !== item.contentHash) {
         warnings.push(`${label}: contentHash does not match media file`);
       }
+    }
+
+    for (const item of research) {
+      const label = `research ${item.id}`;
+      if (typeof item.question !== "string" || !item.question.trim()) errors.push(`${label}.question: must not be empty`);
+      if (!RESEARCH_STATUS.has(item.status)) errors.push(`${label}.status: expected one of ${[...RESEARCH_STATUS].join(", ")}`);
+      for (const field of ["hypothesis", "notes"]) {
+        if (typeof item[field] !== "string") errors.push(`${label}.${field}: expected a string`);
+      }
+      if (!CONFIDENCE.has(item.confidence)) errors.push(`${label}.confidence: expected one of ${[...CONFIDENCE].join(", ")}`);
+      checkSources(item, label, sids, errors);
+      for (const [field, ids, kind] of [["subjectIds", pids, "person"], ["dossierIds", dids, "dossier"]]) {
+        if (!Array.isArray(item[field])) {
+          errors.push(`${label}.${field}: expected a list of strings`);
+          continue;
+        }
+        for (const value of item[field]) {
+          if (typeof value !== "string") errors.push(`${label}.${field}: expected strings`);
+          else if (!ids.has(value)) errors.push(`${label}: unknown ${kind} ${JSON.stringify(value)}`);
+        }
+      }
+      if (typeof item.createdAt !== "string") errors.push(`${label}.createdAt: expected a string`);
+      if (typeof item.updatedAt !== "string") errors.push(`${label}.updatedAt: expected a string`);
     }
 
     const referencedFiles = new Set();
@@ -841,7 +885,12 @@
         ].join(" ").toLowerCase();
         return tokens.every((token) => haystack.includes(token));
       });
-    return { query, people, events, sources, dossiers };
+    const research = [...(index.research || [])].filter((item) => {
+      if (!tokens.length) return true;
+      const haystack = [item.question, item.hypothesis, item.notes].join(" ").toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+    return { query, people, events, sources, dossiers, research };
   }
 
   function safeUrl(url) {

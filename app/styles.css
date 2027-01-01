@@ -1431,3 +1431,35 @@ button.small {
 .media-link:hover {
   text-decoration: underline;
 }
+
+/* Phase 6 — research questions */
+.research-list {
+  display: grid;
+  gap: 10px;
+  max-width: 900px;
+}
+
+.research-item {
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.research-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.research-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.research-hypothesis {
+  margin: 8px 0 4px;
+  line-height: 1.5;
+}
