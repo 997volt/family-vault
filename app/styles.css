@@ -942,6 +942,15 @@ a {
     padding: 10px 12px;
   }
 
+  .tabs {
+    gap: 3px;
+  }
+
+  .tab {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
   .privacy {
     width: 100%;
     margin-left: 0;
