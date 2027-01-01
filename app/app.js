@@ -171,6 +171,11 @@
     const dialog = $("editorDialog");
     document.querySelectorAll(".tab").forEach((tab) => tab.setAttribute("aria-controls", "mainView"));
     dialog.addEventListener("close", () => {
+      // A dialog can be closed and immediately reopened to show a report.
+      // The close event is dispatched asynchronously, so ignore it if the
+      // dialog has already been reopened; otherwise its content would be
+      // wiped while the new modal is open.
+      if (dialog.open) return;
       dialog.innerHTML = "";
       if (editorReturnFocus && document.contains(editorReturnFocus)) editorReturnFocus.focus();
       editorReturnFocus = null;
