@@ -10,7 +10,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Family Vault <span class="version">0.3.0</span></div>
+    <div class="brand">Family Vault <span class="version">0.5.0</span></div>
     <span class="badge read-only">lokalna edycja</span>
     <span id="dirtyBadge" class="badge dirty hidden">niezapisane zmiany</span>
     <span id="sourceBadge" class="badge source hidden"></span>
@@ -25,7 +25,7 @@
 
   <main id="startScreen" class="start-screen">
     <section class="start-card">
-      <div class="eyebrow">Family Vault · Faza 3</div>
+      <div class="eyebrow">Family Vault · Faza 5</div>
       <h1>Prywatny edytor drzewa genealogicznego</h1>
       <p>
         Otwórz prywatny katalog vaulta albo archiwum ZIP. Możesz edytować osoby, relacje,
@@ -64,6 +64,7 @@
           <button class="tab" type="button" role="tab" data-tab="tree" aria-selected="true">Drzewo</button>
           <button class="tab" type="button" role="tab" data-tab="documents" aria-selected="false">Dokumenty</button>
           <button class="tab" type="button" role="tab" data-tab="sources" aria-selected="false">Źródła</button>
+          <button class="tab" type="button" role="tab" data-tab="search" aria-selected="false">Szukaj</button>
           <button class="tab" type="button" role="tab" data-tab="validation" aria-selected="false">Walidacja</button>
         </div>
         <div id="treeControls" class="controls">
@@ -81,6 +82,8 @@
 
     <aside id="inspector" class="inspector" aria-live="polite"></aside>
   </div>
+
+  <input id="mdInput" type="file" accept=".md,text/markdown" hidden>
 
   <dialog id="editorDialog" class="editor-dialog" aria-label="Edytor"></dialog>
 
