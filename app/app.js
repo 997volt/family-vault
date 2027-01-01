@@ -328,6 +328,36 @@
     renderBanner();
     renderMain();
     renderInspector();
+    if (state.tab === "tree" && state.selectedPersonId) {
+      window.requestAnimationFrame(centerSelectedTreeCard);
+    }
+  }
+
+  function centerSelectedTreeCard() {
+    if (!state.vault || state.tab !== "tree") return;
+    const viewport = $("mainView").querySelector(".tree-viewport");
+    const card = viewport ? viewport.querySelector(".tree-card.selected") : null;
+    if (!viewport || !card) return;
+    const viewportRect = viewport.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const deltaX = (cardRect.left + cardRect.width / 2) - (viewportRect.left + viewportRect.width / 2);
+    const deltaY = (cardRect.top + cardRect.height / 2) - (viewportRect.top + viewportRect.height / 2);
+    viewport.scrollLeft += deltaX;
+    viewport.scrollTop += deltaY;
+  }
+
+  function revealInspectorIfStacked() {
+    window.requestAnimationFrame(() => {
+      const inspector = $("inspector");
+      if (!inspector) return;
+      if (inspector.getBoundingClientRect().top < window.innerHeight - 1) return;
+      const reduceMotion = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      inspector.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
+    });
   }
 
   function clearStartError() {
@@ -636,6 +666,7 @@
     state.selectedDossierId = null;
     state.selectedSourceId = null;
     render();
+    revealInspectorIfStacked();
   }
 
   function selectDossier(dossierId) {
