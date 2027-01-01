@@ -1070,6 +1070,25 @@ a {
   font-size: 12px;
 }
 
+.field-error {
+  margin: 2px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.dialog-body > .field-error {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid #f0c2bd;
+  border-radius: 8px;
+  background: var(--danger-soft);
+}
+
+.editor-dialog [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 .field input,
 .field select,
 .field textarea {

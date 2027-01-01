@@ -253,6 +253,12 @@
       if (editorReturnFocus && document.contains(editorReturnFocus)) editorReturnFocus.focus();
       editorReturnFocus = null;
     });
+    dialog.addEventListener("input", (event) => {
+      if (event.target && event.target.id) clearFieldError(event.target.id);
+    });
+    dialog.addEventListener("change", (event) => {
+      if (event.target && event.target.id) clearFieldError(event.target.id);
+    });
     dialog.addEventListener("keydown", (event) => {
       if (event.key !== "Tab") return;
       const focusable = Array.from(dialog.querySelectorAll(
@@ -721,7 +727,7 @@
 
   async function importMarkdownBatch(files) {
     if (!window.crypto || !window.crypto.subtle) {
-      window.alert("Import dokumentów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+      toast("Import dokumentów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
       return;
     }
     const report = { imported: [], failed: [] };
@@ -833,7 +839,7 @@
     const dossierId = state.selectedDossierId;
     if (!files.length || !state.vault || !dossierId) return;
     if (!window.crypto || !window.crypto.subtle) {
-      window.alert("Import mediów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+      toast("Import mediów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
       return;
     }
     const failures = [];
@@ -876,7 +882,10 @@
       toast(`Dodano ${imported} plików media. Zapisz vault, aby utrwalić zmiany.`);
     }
     if (failures.length) {
-      window.alert("Nie udało się dodać części mediów:\n" + failures.join("\n"));
+      showReportDialog(
+        "Nie udało się dodać części mediów",
+        `<ul class="error-list">${failures.map((failure) => `<li>${esc(failure)}</li>`).join("")}</ul>`
+      );
     }
   }
 
@@ -936,11 +945,8 @@
       </div>`;
     openEditor(formShell(existing ? "Edytuj badanie" : "Nowe badanie", body, "Zapisz badanie"));
     $("dialogSave").addEventListener("click", () => {
-      const question = textValue("re_question");
-      if (!question) {
-        window.alert("Pytanie badawcze jest wymagane.");
-        return;
-      }
+      const question = requireText("re_question", "Pytanie badawcze jest wymagane.");
+      if (!question) return;
       const now = new Date().toISOString();
       const updated = {
         id: existing ? existing.id : uniqueId("q"),
@@ -963,6 +969,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano badanie." : "Dodano badanie.");
     });
   }
 
@@ -1219,7 +1226,7 @@
         apply();
       });
     } catch (error) {
-      window.alert("Nie udało się przygotować przywrócenia kopii: " + error.message);
+      toast("Nie udało się przygotować przywrócenia kopii: " + error.message);
     }
   }
 
@@ -1239,7 +1246,7 @@
       downloadBytes(archive, "family-vault-backups.zip");
       toast(`Pobrano paczkę ${entries.length} kopii.`);
     } catch (error) {
-      window.alert("Nie udało się pobrać paczki kopii: " + error.message);
+      toast("Nie udało się pobrać paczki kopii: " + error.message);
     }
   }
 
@@ -1287,7 +1294,7 @@
       const input = $("st_file");
       const file = input && input.files ? input.files[0] : null;
       if (!file) {
-        window.alert("Wybierz plik do importu.");
+        showFieldError("Wybierz plik do importu.", "st_file");
         return;
       }
       try {
@@ -1296,7 +1303,7 @@
         closeEditor();
         importStructured(kind, text);
       } catch (error) {
-        window.alert("Nie udało się odczytać pliku: " + error.message);
+        showFieldError("Nie udało się odczytać pliku: " + error.message, "st_file");
       }
     });
   }
@@ -1308,7 +1315,7 @@
       downloadText(text, filename, "text/csv;charset=utf-8");
       toast(`Pobrano ${filename}.`);
     } catch (error) {
-      window.alert("Nie udało się wyeksportować CSV: " + error.message);
+      toast("Nie udało się wyeksportować CSV: " + error.message);
     }
   }
 
@@ -1318,7 +1325,7 @@
       downloadText(text, "family-vault.ged", "application/x-gedcom;charset=utf-8");
       toast("Pobrano family-vault.ged.");
     } catch (error) {
-      window.alert("Nie udało się wyeksportować GEDCOM: " + error.message);
+      toast("Nie udało się wyeksportować GEDCOM: " + error.message);
     }
   }
 
@@ -1340,7 +1347,7 @@
       }
       showReportDialog("Raport importu", `<p>Zaimportowano: <strong>${report.imported}</strong>${report.summary ? ` — ${esc(report.summary)}` : ""}.</p>${details.join("")}`);
     } catch (error) {
-      window.alert("Import nie powiódł się: " + error.message);
+      showReportDialog("Błąd importu", `<p>${esc("Import nie powiódł się: " + error.message)}</p>`);
     }
   }
 
@@ -1864,6 +1871,61 @@
     return element ? element.value.trim() : "";
   }
 
+  function clearFieldErrors() {
+    const dialog = $("editorDialog");
+    if (!dialog) return;
+    dialog.querySelectorAll(".field-error").forEach((node) => node.remove());
+    dialog.querySelectorAll('[aria-invalid="true"]').forEach((field) => {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    });
+  }
+
+  function clearFieldError(fieldId) {
+    const field = $(fieldId);
+    if (!field) return;
+    const describedBy = field.getAttribute("aria-describedby");
+    if (describedBy) {
+      const error = document.getElementById(describedBy);
+      if (error && error.classList.contains("field-error")) error.remove();
+      field.removeAttribute("aria-describedby");
+    }
+    if (field.getAttribute("aria-invalid") === "true") field.removeAttribute("aria-invalid");
+  }
+
+  function showFieldError(message, fieldId = "") {
+    const dialog = $("editorDialog");
+    if (!dialog) return;
+    clearFieldErrors();
+    const field = fieldId ? $(fieldId) : null;
+    const error = document.createElement("p");
+    error.className = "field-error";
+    error.id = field ? `${fieldId}-error` : "editorDialogError";
+    error.setAttribute("role", "alert");
+    error.textContent = message;
+    if (field) {
+      const container = field.closest(".field") || field.parentElement;
+      (container || dialog).appendChild(error);
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", error.id);
+      if (typeof field.scrollIntoView === "function") field.scrollIntoView({ block: "nearest" });
+      if (typeof field.focus === "function") field.focus();
+    } else {
+      const body = dialog.querySelector(".dialog-body");
+      (body || dialog).prepend(error);
+    }
+  }
+
+  function requireText(fieldId, message) {
+    clearFieldErrors();
+    const value = textValue(fieldId);
+    if (!value) {
+      showFieldError(message, fieldId);
+      return "";
+    }
+    return value;
+  }
+
   function checkedValues(name) {
     return [...document.querySelectorAll(`#editorDialog input[name="${name}"]:checked`)].map((input) => input.value);
   }
@@ -2010,11 +2072,8 @@
       </div>`;
     openEditor(formShell(existing ? "Edytuj osobę" : "Nowa osoba", body, "Zapisz osobę"));
     $("dialogSave").addEventListener("click", () => {
-      const name = textValue("pe_name");
-      if (!name) {
-        window.alert("Nazwa osoby jest wymagana.");
-        return;
-      }
+      const name = requireText("pe_name", "Nazwa osoby jest wymagana.");
+      if (!name) return;
       const updated = Core.normalizePerson({
         id: existing ? existing.id : uniqueId("p"),
         displayName: name,
@@ -2040,6 +2099,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano osobę." : "Dodano osobę.");
     });
   }
 
@@ -2074,11 +2134,8 @@
       </div>`;
     openEditor(formShell(existing ? "Edytuj wydarzenie" : "Nowe wydarzenie", body, "Zapisz wydarzenie"));
     $("dialogSave").addEventListener("click", () => {
-      const title = textValue("ee_title");
-      if (!title) {
-        window.alert("Tytuł wydarzenia jest wymagany.");
-        return;
-      }
+      const title = requireText("ee_title", "Tytuł wydarzenia jest wymagany.");
+      if (!title) return;
       const eventDate = readEvent("ee", existing && existing.date ? existing : null);
       const updated = {
         id: existing ? existing.id : uniqueId("e"),
@@ -2098,6 +2155,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano wydarzenie." : "Dodano wydarzenie.");
     });
   }
 
@@ -2127,11 +2185,8 @@
       </div>`;
     openEditor(formShell(existing ? "Edytuj źródło" : "Nowe źródło", body, "Zapisz źródło"));
     $("dialogSave").addEventListener("click", () => {
-      const title = textValue("se_title");
-      if (!title) {
-        window.alert("Tytuł źródła jest wymagany.");
-        return;
-      }
+      const title = requireText("se_title", "Tytuł źródła jest wymagany.");
+      if (!title) return;
       const updated = {
         id: existing ? existing.id : uniqueId("s"),
         title,
@@ -2154,6 +2209,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano źródło." : "Dodano źródło.");
     });
   }
 
@@ -2240,7 +2296,7 @@
       }
       const report = Core.validateIndex(probe, fileTexts(), state.vault.hashes);
       if (!report.ok) {
-        window.alert(report.errors[0] || "Nieprawidłowa relacja.");
+        showFieldError(humanizeValidationMessage(report.errors[0] || "Nieprawidłowa relacja."), "re_other");
         return;
       }
       if (existing) {
@@ -2251,6 +2307,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano relację." : "Dodano relację.");
     });
   }
 
@@ -2291,13 +2348,10 @@
     $("de_content").addEventListener("input", updatePreview);
     updatePreview();
     $("dialogSave").addEventListener("click", async () => {
-      const title = textValue("de_title");
-      if (!title) {
-        window.alert("Tytuł dokumentu jest wymagany.");
-        return;
-      }
+      const title = requireText("de_title", "Tytuł dokumentu jest wymagany.");
+      if (!title) return;
       if (!window.crypto || !window.crypto.subtle) {
-        window.alert("Zapis dokumentu wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+        showFieldError("Zapis dokumentu wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
         return;
       }
       const contentValue = $("de_content").value;
@@ -2337,8 +2391,9 @@
         state.selectedSourceId = null;
         closeEditor();
         afterEdit();
+        toast(existing ? "Zaktualizowano dokument." : "Dodano dokument.");
       } catch (error) {
-        window.alert("Nie udało się zapisać dokumentu: " + error.message);
+        showFieldError("Nie udało się zapisać dokumentu: " + error.message);
       }
     });
   }
@@ -2459,7 +2514,7 @@
         toast("Pobrano ZIP.");
       }
     } catch (error) {
-      window.alert("Nie udało się wyeksportować ZIP-a: " + error.message);
+      toast("Nie udało się wyeksportować ZIP-a: " + error.message);
     }
   }
 
@@ -2855,7 +2910,7 @@
       if (state.vault.handle) await saveToDirectory();
       else await exportZip();
     } catch (error) {
-      window.alert("Nie udało się zapisać: " + error.message);
+      toast("Nie udało się zapisać: " + error.message);
     } finally {
       saving = false;
       if (state.vault) render();
@@ -3351,6 +3406,15 @@
     const name = validationEntityLink(entity.kind, entity.id);
     const detail = humanizeValidationDetail(entity.rest);
     return `<li><strong>${esc(label)}</strong> ${name}${detail ? ` — ${esc(detail)}` : ""}</li>`;
+  }
+
+  function humanizeValidationMessage(raw) {
+    const entity = parseValidationEntity(raw);
+    if (!entity) return humanizeValidationDetail(raw);
+    const label = VALIDATION_KIND_PL[entity.kind] || entity.kind;
+    const name = entityName(entity.kind, entity.id);
+    const detail = humanizeValidationDetail(entity.rest);
+    return `${label} ${name}${detail ? ` — ${detail}` : ""}`;
   }
 
   function renderValidationView() {
