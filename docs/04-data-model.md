@@ -229,6 +229,8 @@ Hipotezy i otwarte pytania są przechowywane strukturalnie w sekcji `research` i
 - `qualifier`: `exact`, `approx`, `before`, `after`, `unknown`.
 - Miesiąc/dzień bez roku jest błędem.
 - Jeśli podano pełną datę, musi być poprawna kalendarzowo.
+- Jeśli `text` zawiera rozpoznawalną datę (dzień + polska lub angielska nazwa miesiąca, albo ISO `RRRR-MM-DD`), jest ona walidowana kalendarzowo i pod kątem zakresu roku tak samo jak pola strukturalne.
+- Data śmierci nie może poprzedzać daty urodzenia; kwalifikatory `before`/`after` są traktowane jako granice zakresu.
 - Zakres roku: 1–2200.
 - Kalendarz domyślny: gregoriański; inne calendarium nie jest obsługiwane w pierwszej wersji.
 
@@ -269,6 +271,7 @@ Nie ma wymogu, aby każdy fakt z dokumentu był odwzorowany w `events`; dokument
 - referencja do nieistniejącego źródła,
 - nieprawidłowy enum (`sex`, `confidence`, `qualifier`, `status`, `kind`),
 - nieprawidłowa data (miesiąc/dzień bez roku, niepoprawna data, rok poza zakresem),
+- data śmierci poprzedzająca datę urodzenia,
 - dokument z brakującym plikiem,
 - ścieżka dokumentu poza `dossiers/`,
 - ścieżka absolutna lub zawierająca `..`,
