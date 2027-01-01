@@ -195,6 +195,7 @@ def import_vault_zip(source: str | Path, destination: str | Path) -> dict[str, A
                 "sources": len(index["sources"]),
                 "dossiers": len(index["dossiers"]),
                 "media": len(index.get("media", [])),
+                "research": len(index.get("research", [])),
             },
             "warnings": validation["warnings"],
         }

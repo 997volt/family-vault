@@ -40,6 +40,9 @@ WRITE_TOOL_NAMES = {
     "import_index",
     "import_media",
     "delete_media",
+    "add_research",
+    "update_research",
+    "delete_research",
 }
 
 

@@ -16,6 +16,7 @@ from .schema import (
     MEDIA_KINDS,
     PARENT_QUALIFIER,
     PRIVACY,
+    RESEARCH_STATUS,
     SEX,
     SPOUSE_STATUS,
     SCHEMA,
@@ -345,7 +346,15 @@ def validate_index(
                 errors.append(f"meta.{field}: expected a string")
 
     collections: dict[str, list[Any]] = {}
-    for key in ("people", "relationships", "events", "sources", "dossiers", "media"):
+    for key in (
+        "people",
+        "relationships",
+        "events",
+        "sources",
+        "dossiers",
+        "media",
+        "research",
+    ):
         value = index.get(key)
         if not isinstance(value, list):
             errors.append(f"{key}: expected a list")
@@ -359,6 +368,7 @@ def validate_index(
     events = [item for item in collections["events"] if isinstance(item, dict)]
     dossiers = [item for item in collections["dossiers"] if isinstance(item, dict)]
     media = [item for item in collections["media"] if isinstance(item, dict)]
+    research = [item for item in collections["research"] if isinstance(item, dict)]
     for key, collection in (
         ("people", collections["people"]),
         ("relationships", collections["relationships"]),
@@ -366,6 +376,7 @@ def validate_index(
         ("sources", collections["sources"]),
         ("dossiers", collections["dossiers"]),
         ("media", collections["media"]),
+        ("research", collections["research"]),
     ):
         for position, item in enumerate(collection):
             if not isinstance(item, dict):
@@ -377,6 +388,7 @@ def validate_index(
     eids: set[str] = set()
     dids: set[str] = set()
     mids: set[str] = set()
+    qids: set[str] = set()
     for item in people:
         _check_id(item.get("id"), "person", "person", pids, errors)
     for item in relationships:
@@ -389,6 +401,8 @@ def validate_index(
         _check_id(item.get("id"), "dossier", "dossier", dids, errors)
     for item in media:
         _check_id(item.get("id"), "media", "media", mids, errors)
+    for item in research:
+        _check_id(item.get("id"), "research", "research", qids, errors)
 
     for source in sources:
         label = f"source {source.get('id')}"
@@ -523,6 +537,30 @@ def validate_index(
             errors.append(f"{label}.sizeBytes: expected a non-negative integer")
         _check_string(dossier.get("createdAt"), f"{label}.createdAt", errors)
         _check_string(dossier.get("updatedAt"), f"{label}.updatedAt", errors)
+
+    for item in research:
+        label = f"research {item.get('id')}"
+        _check_string(item.get("question"), f"{label}.question", errors, required=True)
+        _check_enum(item.get("status"), RESEARCH_STATUS, f"{label}.status", errors)
+        _check_string(item.get("hypothesis"), f"{label}.hypothesis", errors)
+        _check_string(item.get("notes"), f"{label}.notes", errors)
+        _check_enum(item.get("confidence"), CONFIDENCE, f"{label}.confidence", errors)
+        _check_sources(item, label, sids, errors)
+        for field, allowed, kind in (
+            ("subjectIds", pids, "person"),
+            ("dossierIds", dids, "dossier"),
+        ):
+            values = item.get(field)
+            if not isinstance(values, list):
+                errors.append(f"{label}.{field}: expected a list of strings")
+                continue
+            for value in values:
+                if not isinstance(value, str):
+                    errors.append(f"{label}.{field}: expected strings")
+                elif value not in allowed:
+                    errors.append(f"{label}: unknown {kind} {value!r}")
+        _check_string(item.get("createdAt"), f"{label}.createdAt", errors)
+        _check_string(item.get("updatedAt"), f"{label}.updatedAt", errors)
 
     for item in media:
         label = f"media {item.get('id')}"

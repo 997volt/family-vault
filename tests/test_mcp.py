@@ -412,6 +412,48 @@ class McpTests(unittest.TestCase):
             self.assertEqual(media[0]["title"], "mcp-scan.png")
 
 
+    def test_mcp_research_add_and_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "add_research",
+                        "arguments": {"data": {"question": "MCP research", "status": "open"}},
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "list_research", "arguments": {}},
+                },
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            responses = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+            by_id = {response["id"]: response for response in responses}
+            self.assertFalse(by_id[1]["result"]["isError"])
+            research = json.loads(by_id[2]["result"]["content"][0]["text"])
+            self.assertEqual(research[0]["question"], "MCP research")
+
+
 
 if __name__ == "__main__":
     unittest.main()

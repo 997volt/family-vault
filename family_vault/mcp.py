@@ -77,6 +77,11 @@ READ_TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "list_research",
+        "description": "List open research questions and hypotheses.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "get_dossier",
         "description": "Return dossier metadata, Markdown content, and integrity warnings.",
         "inputSchema": {
@@ -200,6 +205,9 @@ WRITE_TOOLS: list[dict[str, Any]] = [
         },
     },
     _write_tool("delete_media", "Delete a media record and file (backup is kept).", identifier=True, data=False),
+    _write_tool("add_research", "Create a research question/hypothesis."),
+    _write_tool("update_research", "Update a research question/hypothesis.", identifier=True),
+    _write_tool("delete_research", "Delete a research question/hypothesis.", identifier=True, data=False),
     _write_tool(
         "import_markdown",
         "Import Markdown as a new dossier; content is required and title falls back to the first H1.",
@@ -224,6 +232,7 @@ def _identity(result: dict[str, Any]) -> tuple[str, str]:
         ("source", "source"),
         ("dossier", "dossier"),
         ("media", "media"),
+        ("research", "research"),
     ):
         value = result.get(key)
         if isinstance(value, dict) and isinstance(value.get("id"), str):
@@ -265,6 +274,8 @@ def call_tool(
             return vault.list_dossiers()
         if name == "list_media":
             return vault.list_media()
+        if name == "list_research":
+            return vault.list_research()
         if name == "get_dossier":
             return vault.get_dossier(str(arguments.get("id", "")))
         if name == "search_dossiers":
@@ -350,6 +361,12 @@ def call_tool(
         result = vault.import_media_bytes(payload, filename, metadata, expected)
     elif name == "delete_media":
         result = vault.delete_media(str(arguments.get("id", "")), expected)
+    elif name == "add_research":
+        result = vault.create_research(data, expected)
+    elif name == "update_research":
+        result = vault.update_research(str(arguments.get("id", "")), data, expected)
+    elif name == "delete_research":
+        result = vault.delete_research(str(arguments.get("id", "")), expected)
     elif name == "import_markdown":
         content = arguments.get("content")
         if not isinstance(content, str):

@@ -84,6 +84,18 @@ class MediaTests(unittest.TestCase):
             self.assertEqual(restored.list_media()[0]["id"], created["media"]["id"])
             self.assertTrue((restored.root / created["media"]["file"]).is_file())
 
+    def test_delete_dossier_removes_attached_media(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            created = vault.import_media_bytes(
+                b"scan body", "scan.png", {"kind": "image", "dossierId": "d_example"}
+            )
+            media_id = created["media"]["id"]
+            vault.delete_dossier("d_example")
+            self.assertEqual(vault.list_media(), [])
+            self.assertFalse((vault.root / created["media"]["file"]).exists())
+            self.assertTrue(vault.validate()["ok"])
+
     def test_missing_media_file_is_validation_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = make_sample_vault(Path(tmp) / "vault")

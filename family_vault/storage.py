@@ -340,6 +340,7 @@ class Vault:
                 "sources": len(index["sources"]),
                 "dossiers": len(index["dossiers"]),
                 "media": len(index.get("media", [])),
+                "research": len(index.get("research", [])),
             },
         }
 
@@ -377,6 +378,9 @@ class Vault:
 
     def list_media(self) -> list[dict[str, Any]]:
         return self._load_valid_index().get("media", [])
+
+    def list_research(self) -> list[dict[str, Any]]:
+        return self._load_valid_index().get("research", [])
 
     def get_dossier(self, dossier_id: str) -> dict[str, Any]:
         index = self._load_valid_index()
@@ -1089,6 +1093,15 @@ class Vault:
                 for subject_id in dossier.get("subjectIds", [])
                 if subject_id != person_id
             ]
+        for item in index.get("media", []):
+            if item.get("personId") == person_id:
+                item["personId"] = ""
+        for item in index.get("research", []):
+            item["subjectIds"] = [
+                subject_id
+                for subject_id in item.get("subjectIds", [])
+                if subject_id != person_id
+            ]
         saved = self.save_index(index, expected_revision=base)
         return {
             "revision": saved["revision"],
@@ -1176,13 +1189,16 @@ class Vault:
         index, base = self._load_for_write(expected_revision)
         source = self._find_item(index["sources"], source_id, "source")
         index["sources"] = [item for item in index["sources"] if item is not source]
-        for collection in ("people", "relationships", "events", "dossiers"):
-            for item in index[collection]:
+        for collection in ("people", "relationships", "events", "dossiers", "research"):
+            for item in index.get(collection, []):
                 item["sources"] = [
                     reference
                     for reference in item.get("sources", [])
                     if reference != source_id
                 ]
+        for item in index.get("media", []):
+            if item.get("sourceId") == source_id:
+                item["sourceId"] = ""
         saved = self.save_index(index, expected_revision=base)
         return {
             "revision": saved["revision"],
@@ -1229,6 +1245,24 @@ class Vault:
         metadata.setdefault("kind", "document")
         dossier = self.create_dossier(metadata, content, expected_revision)
         return {"revision": self.load_index()["revision"], "dossier": dossier}
+
+    def create_research(
+        self, data: Any, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        return self._create_item("research", "q", "research", data, expected_revision)
+
+    def update_research(
+        self,
+        research_id: str,
+        fields: Any,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        return self._update_item("research", "research", research_id, fields, expected_revision)
+
+    def delete_research(
+        self, research_id: str, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        return self._delete_item("research", "research", research_id, expected_revision)
 
     def update_dossier(
         self,
@@ -1331,14 +1365,71 @@ class Vault:
                 previous_bytes = path.read_bytes()
             except OSError as exc:
                 raise VaultError(f"cannot read dossier file: {exc}") from exc
+            attached_media = [
+                item
+                for item in index.get("media", [])
+                if item.get("dossierId") == dossier_id
+            ]
+            prepared_media: list[tuple[Path, bytes, dict[str, Any]]] = []
+            for item in attached_media:
+                file_value = item.get("file", "")
+                if not isinstance(file_value, str) or not file_value.startswith("media/"):
+                    raise VaultError(f"invalid media file: {file_value!r}")
+                media_path = self.root / file_value
+                if media_path.is_symlink() or not media_path.is_file():
+                    raise VaultError(f"media file not found: {file_value}")
+                try:
+                    media_bytes = media_path.read_bytes()
+                except OSError as exc:
+                    raise VaultError(f"cannot read media file: {exc}") from exc
+                prepared_media.append((media_path, media_bytes, item))
             self._backup_dossier(path, dossier_id)
+            media_backup_dir = self.backups_dir / "media"
+            if prepared_media:
+                media_backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for media_path, _, item in prepared_media:
+                destination = media_backup_dir / f"{item['id']}.{_timestamp()}{media_path.suffix}"
+                try:
+                    shutil.copy2(media_path, destination)
+                    os.chmod(destination, 0o600)
+                except OSError as exc:
+                    raise VaultError(f"cannot create media backup: {exc}") from exc
+                self._prune(media_backup_dir, f"{item['id']}.*", 5)
             try:
                 path.unlink()
             except OSError as exc:
                 raise VaultError(f"cannot delete dossier file: {exc}") from exc
+            removed_media: list[Path] = []
+            try:
+                for media_path, _, _ in prepared_media:
+                    media_path.unlink()
+                    removed_media.append(media_path)
+            except OSError as exc:
+                for media_path, media_bytes, _ in prepared_media:
+                    if media_path in removed_media:
+                        try:
+                            _atomic_write_bytes(media_path, media_bytes)
+                        except OSError:
+                            pass
+                try:
+                    _atomic_write_bytes(path, previous_bytes)
+                except OSError:
+                    pass
+                raise VaultError(f"cannot delete media file: {exc}") from exc
             index["dossiers"] = [
                 dossier for dossier in index["dossiers"] if dossier is not metadata
             ]
+            index["media"] = [
+                item
+                for item in index.get("media", [])
+                if item.get("dossierId") != dossier_id
+            ]
+            for item in index.get("research", []):
+                item["dossierIds"] = [
+                    dossier_ref
+                    for dossier_ref in item.get("dossierIds", [])
+                    if dossier_ref != dossier_id
+                ]
             index["revision"] = current_revision + 1
             index["meta"]["updatedAt"] = utc_now()
             try:
@@ -1349,6 +1440,11 @@ class Vault:
                     _atomic_write_bytes(path, previous_bytes)
                 except OSError:
                     pass
+                for media_path, media_bytes, _ in prepared_media:
+                    try:
+                        _atomic_write_bytes(media_path, media_bytes)
+                    except OSError:
+                        pass
                 raise
             return {
                 "revision": index["revision"],

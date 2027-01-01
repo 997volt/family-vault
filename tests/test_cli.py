@@ -380,6 +380,28 @@ class CliTests(unittest.TestCase):
             self.assertEqual(vault.list_media(), [])
 
 
+    def test_research_cli_crud(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            created = run_cli(
+                vault.root,
+                "--allow-write",
+                "add-research",
+                "--data",
+                '{"question":"CLI research","status":"open"}',
+            )
+            self.assertEqual(created.returncode, 0, created.stderr)
+            research_id = json.loads(created.stdout)["research"]["id"]
+            listed = run_cli(vault.root, "list-research")
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertEqual(json.loads(listed.stdout)[0]["question"], "CLI research")
+            deleted = run_cli(
+                vault.root, "--allow-write", "delete-research", "--id", research_id
+            )
+            self.assertEqual(deleted.returncode, 0, deleted.stderr)
+            self.assertEqual(vault.list_research(), [])
+
+
 
 if __name__ == "__main__":
     unittest.main()

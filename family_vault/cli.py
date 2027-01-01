@@ -37,6 +37,9 @@ WRITE_COMMANDS = {
     "import-index": "import_index",
     "import-media": "import_media",
     "delete-media": "delete_media",
+    "add-research": "add_research",
+    "update-research": "update_research",
+    "delete-research": "delete_research",
     "export-zip": "export_zip",
     "import-zip": "import_zip",
 }
@@ -139,6 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("relationships", help="list relationships")
     subparsers.add_parser("dossiers", help="list dossier metadata")
     subparsers.add_parser("list-media", help="list media metadata")
+    subparsers.add_parser("list-research", help="list research questions")
     document = subparsers.add_parser("document", help="show one dossier and its Markdown")
     document.add_argument("id")
     subparsers.add_parser("export-index", help="print the raw vault index JSON")
@@ -206,6 +210,13 @@ def build_parser() -> argparse.ArgumentParser:
     delete_media = subparsers.add_parser("delete-media", help="delete a media record (write)")
     add_write_arguments(delete_media, identifier=True)
 
+    add_research = subparsers.add_parser("add-research", help="create a research question (write)")
+    add_write_arguments(add_research, data=True)
+    update_research = subparsers.add_parser("update-research", help="update a research question (write)")
+    add_write_arguments(update_research, identifier=True, data=True)
+    delete_research = subparsers.add_parser("delete-research", help="delete a research question (write)")
+    add_write_arguments(delete_research, identifier=True)
+
     import_markdown = subparsers.add_parser(
         "import-markdown", help="import Markdown as a new dossier (write)"
     )
@@ -233,6 +244,7 @@ def _identity(result: dict[str, Any]) -> tuple[str, str]:
         ("source", "source"),
         ("dossier", "dossier"),
         ("media", "media"),
+        ("research", "research"),
     ):
         value = result.get(key)
         if isinstance(value, dict) and isinstance(value.get("id"), str):
@@ -299,6 +311,12 @@ def dispatch_write(vault: Vault, command: str, args: argparse.Namespace) -> dict
         return vault.import_media(args.file, metadata, args.expected_revision)
     if command == "delete-media":
         return vault.delete_media(args.id, args.expected_revision)
+    if command == "add-research":
+        return vault.create_research(load_payload(args.data), args.expected_revision)
+    if command == "update-research":
+        return vault.update_research(args.id, load_payload(args.data), args.expected_revision)
+    if command == "delete-research":
+        return vault.delete_research(args.id, args.expected_revision)
     if command == "import-markdown":
         metadata = load_payload(args.data) if args.data is not None else {}
         return vault.import_markdown(
@@ -381,6 +399,8 @@ def main(argv: list[str] | None = None) -> int:
             print_json(vault.list_dossiers())
         elif args.command == "list-media":
             print_json(vault.list_media())
+        elif args.command == "list-research":
+            print_json(vault.list_research())
         elif args.command == "document":
             print_json(vault.get_dossier(args.id))
         elif args.command == "export-index":

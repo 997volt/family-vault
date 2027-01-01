@@ -34,6 +34,8 @@ class UiAssetTests(unittest.TestCase):
             "se_notes",
             "re_type",
             "re_notes",
+            "re_notes_research",
+            "re_hypothesis",
             "re_qualifier_field",
             "re_status_field",
             "de_content",
