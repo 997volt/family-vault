@@ -34,6 +34,12 @@
     unknown: "nieznane",
   };
   const PRIVACY_PL = { private: "prywatny", family: "rodzinny", public: "publiczny" };
+  const RESEARCH_STATUS_PL = {
+    open: "otwarte",
+    in_progress: "w toku",
+    resolved: "rozstrzygnięte",
+    rejected: "odrzucone",
+  };
   const DATEQ_PL = {
     exact: "dokładna",
     approx: "około",
@@ -62,6 +68,10 @@
     zoom: 1,
     personSearch: "",
     searchQuery: "",
+    mediaUrls: new Map(),
+    undoStack: [],
+    redoStack: [],
+    restoringHistory: false,
     dirty: false,
   };
   let toastTimer = null;
@@ -84,12 +94,26 @@
     $("btnOpenZip").addEventListener("click", openZipPicker);
     $("btnStartZip").addEventListener("click", openZipPicker);
     $("btnStartFolder").addEventListener("click", openFolderPicker);
+    $("btnNewVault").addEventListener("click", createNewVault);
     $("btnSave").addEventListener("click", saveVault);
+    $("btnUndo").addEventListener("click", undoVault);
+    $("btnRedo").addEventListener("click", redoVault);
+    document.addEventListener("keydown", (event) => {
+      if (!state.vault) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+      if ($("editorDialog").open) return;
+      const target = event.target;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      event.preventDefault();
+      if (event.shiftKey) redoVault();
+      else undoVault();
+    });
     $("btnNewPerson").addEventListener("click", () => openPersonEditor(null));
     $("btnClose").addEventListener("click", closeVault);
     $("zipInput").addEventListener("change", openZipFile);
     $("folderInput").addEventListener("change", openFolderFiles);
     $("mdInput").addEventListener("change", importMarkdownFile);
+    $("mediaInput").addEventListener("change", importMediaFiles);
     $("btnDocBack").addEventListener("click", () => {
       state.selectedDossierId = null;
       render();
@@ -149,6 +173,10 @@
     $("workspace").classList.toggle("hidden", !hasVault);
     $("btnClose").classList.toggle("hidden", !hasVault);
     $("btnSave").classList.toggle("hidden", !hasVault);
+    $("btnUndo").classList.toggle("hidden", !hasVault);
+    $("btnRedo").classList.toggle("hidden", !hasVault);
+    $("btnUndo").disabled = !hasVault || state.undoStack.length <= 1;
+    $("btnRedo").disabled = !hasVault || state.redoStack.length === 0;
     $("dirtyBadge").classList.toggle("hidden", !hasVault || !state.dirty);
     $("sourceBadge").classList.toggle("hidden", !hasVault);
     if (!hasVault) {
@@ -224,6 +252,25 @@
     $("folderInput").click();
   }
 
+  async function readMediaFiles(handle) {
+    const files = new Map();
+    try {
+      const mediaDirectory = await handle.getDirectoryHandle("media");
+      for await (const idEntry of mediaDirectory.values()) {
+        if (idEntry.kind !== "directory") continue;
+        for await (const fileEntry of idEntry.values()) {
+          if (fileEntry.kind !== "file") continue;
+          const file = await fileEntry.getFile();
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          files.set(`media/${idEntry.name}/${fileEntry.name}`, { text: "", bytes });
+        }
+      }
+    } catch (error) {
+      if (error.name !== "NotFoundError") throw error;
+    }
+    return files;
+  }
+
   async function loadDirectoryHandle(handle) {
     const indexHandle = await handle.getFileHandle("family-vault.json");
     const indexBytes = new Uint8Array(await (await indexHandle.getFile()).arrayBuffer());
@@ -239,6 +286,9 @@
       }
     } catch (error) {
       if (error.name !== "NotFoundError") throw error;
+    }
+    for (const [path, entry] of await readMediaFiles(handle)) {
+      files.set(path, entry);
     }
     await loadVaultData({
       indexText,
@@ -275,11 +325,15 @@
       const indexText = Core.decodeUtf8(indexBytes);
       const files = new Map();
       for (const entry of entries) {
-        if (!entry.path.startsWith(prefix + "dossiers/")) continue;
-        if (!entry.path.endsWith(".md")) continue;
-        const relative = entry.path.slice(prefix.length);
-        const bytes = new Uint8Array(await entry.file.arrayBuffer());
-        files.set(relative, { text: Core.decodeUtf8(bytes), bytes });
+        if (entry.path.startsWith(prefix + "dossiers/") && entry.path.endsWith(".md")) {
+          const relative = entry.path.slice(prefix.length);
+          const bytes = new Uint8Array(await entry.file.arrayBuffer());
+          files.set(relative, { text: Core.decodeUtf8(bytes), bytes });
+        } else if (entry.path.startsWith(prefix + "media/")) {
+          const relative = entry.path.slice(prefix.length);
+          const bytes = new Uint8Array(await entry.file.arrayBuffer());
+          files.set(relative, { text: "", bytes });
+        }
       }
       const name = prefix ? prefix.replace(/\/$/, "").split("/").pop() : "katalog";
       await loadVaultData({
@@ -358,7 +412,9 @@
       baseIndex: clone(index),
       baseFiles: new Map([...files].map(([path, entry]) => [path, entry.text])),
       baseHashes: new Map(hashes),
+      deletedFiles: new Set(),
     };
+    revokeMediaUrls();
     state.tab = "tree";
     state.selectedDossierId = null;
     state.selectedSourceId = null;
@@ -369,6 +425,7 @@
     state.selectedPersonId = state.rootId;
     state.zoom = 1;
     state.dirty = false;
+    resetHistory();
     clearStartError();
     render();
   }
@@ -387,8 +444,11 @@
 
   function closeVault() {
     if (!confirmDiscardChanges()) return;
+    revokeMediaUrls();
     state.vault = null;
     state.dirty = false;
+    state.undoStack = [];
+    state.redoStack = [];
     state.tab = "tree";
     state.selectedPersonId = null;
     state.selectedDossierId = null;
@@ -489,16 +549,349 @@
     return match ? match[1].trim() : "";
   }
 
+  function showReportDialog(title, body) {
+    openEditor(`<div class="dialog-card">
+      <div class="dialog-head"><h2>${esc(title)}</h2><button type="button" class="icon-button" data-dialog-cancel aria-label="Zamknij">×</button></div>
+      <div class="dialog-body">${body}</div>
+      <div class="dialog-actions"><button type="button" class="primary" data-dialog-cancel>Zamknij</button></div>
+    </div>`);
+  }
+
+  function showImportReport(report) {
+    const imported = report.imported.length
+      ? `<h3>Zaimportowano (${report.imported.length})</h3><ul>${report.imported.map((item) =>
+          `<li>${esc(item.title)} <span class="muted">· ${esc(item.file)}</span></li>`
+        ).join("")}</ul>`
+      : "";
+    const failed = report.failed.length
+      ? `<h3>Błędy (${report.failed.length})</h3><ul class="error-list">${report.failed.map((item) =>
+          `<li>${esc(item.file)}: ${esc(item.error)}</li>`
+        ).join("")}</ul>`
+      : "";
+    showReportDialog("Raport importu", imported + failed);
+  }
+
+  async function importMarkdownBatch(files) {
+    if (!window.crypto || !window.crypto.subtle) {
+      window.alert("Import dokumentów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+      return;
+    }
+    const report = { imported: [], failed: [] };
+    for (const file of files) {
+      try {
+        if (!file.name.toLowerCase().endsWith(".md")) {
+          throw new Error("to nie jest plik .md");
+        }
+        const content = await file.text();
+        const title = markdownTitle(content) || file.name.replace(/\.md$/i, "") || "Imported document";
+        const id = uniqueId("d");
+        const path = `dossiers/${id}.md`;
+        const bytes = new TextEncoder().encode(content);
+        const hash = await Core.sha256Hex(bytes);
+        const now = new Date().toISOString();
+        const metadata = {
+          id,
+          kind: "document",
+          title,
+          subjectIds: [],
+          file: path,
+          sources: [],
+          tags: [],
+          confidence: "unknown",
+          privacy: "private",
+          contentHash: hash,
+          sizeBytes: bytes.length,
+          createdAt: now,
+          updatedAt: now,
+        };
+        state.vault.index.dossiers.push(metadata);
+        state.vault.files.set(path, { text: content, bytes });
+        state.vault.hashes.set(path, hash);
+        report.imported.push({ title, file: file.name });
+      } catch (error) {
+        report.failed.push({ file: file.name, error: error.message });
+      }
+    }
+    if (report.imported.length) {
+      state.tab = "documents";
+      state.selectedDossierId = null;
+      state.selectedPersonId = null;
+      state.selectedSourceId = null;
+      afterEdit();
+    }
+    showImportReport(report);
+  }
+
   async function importMarkdownFile(event) {
-    const file = (event.target.files || [])[0];
+    const files = Array.from(event.target.files || []);
     event.target.value = "";
-    if (!file || !state.vault) return;
+    if (!files.length || !state.vault) return;
+    if (files.length > 1) {
+      await importMarkdownBatch(files);
+      return;
+    }
+    const file = files[0];
     try {
       const content = await file.text();
       const title = markdownTitle(content) || file.name.replace(/\.md$/i, "") || "Imported document";
       openDossierEditor(null, { title, content, kind: "document" });
     } catch (error) {
       toast("Nie udało się odczytać pliku Markdown: " + error.message);
+    }
+  }
+
+  function revokeMediaUrls() {
+    if (!state.mediaUrls) return;
+    for (const url of state.mediaUrls.values()) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (error) {
+        // ignore revoke errors
+      }
+    }
+    state.mediaUrls.clear();
+  }
+
+  function mediaUrl(media) {
+    const entry = state.vault && state.vault.files.get(media.file);
+    if (!entry) return "";
+    let url = state.mediaUrls.get(media.file);
+    if (!url) {
+      const blob = new Blob([entry.bytes], { type: media.contentType || "application/octet-stream" });
+      url = URL.createObjectURL(blob);
+      state.mediaUrls.set(media.file, url);
+    }
+    return url;
+  }
+
+  function inferMediaKind(file) {
+    const type = String(file.type || "").toLowerCase();
+    const name = String(file.name || "").toLowerCase();
+    if (type.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)) return "image";
+    if (type === "application/pdf" || name.endsWith(".pdf")) return "pdf";
+    if (type.startsWith("audio/")) return "audio";
+    if (type.startsWith("video/")) return "video";
+    return "other";
+  }
+
+  function safeMediaName(name) {
+    const cleaned = String(name || "file").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+/, "");
+    return cleaned || "file";
+  }
+
+  async function importMediaFiles(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    const dossierId = state.selectedDossierId;
+    if (!files.length || !state.vault || !dossierId) return;
+    if (!window.crypto || !window.crypto.subtle) {
+      window.alert("Import mediów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+      return;
+    }
+    const failures = [];
+    let imported = 0;
+    for (const file of files) {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const hash = await Core.sha256Hex(bytes);
+        const mediaId = uniqueId("m");
+        const fileName = safeMediaName(file.name);
+        const path = `media/${mediaId}/${fileName}`;
+        const now = new Date().toISOString();
+        const media = {
+          id: mediaId,
+          dossierId,
+          personId: "",
+          sourceId: "",
+          title: file.name || fileName,
+          file: path,
+          kind: inferMediaKind(file),
+          description: "",
+          privacy: "private",
+          contentType: file.type || "",
+          contentHash: hash,
+          sizeBytes: bytes.length,
+          createdAt: now,
+          updatedAt: now,
+        };
+        state.vault.index.media = state.vault.index.media || [];
+        state.vault.index.media.push(media);
+        state.vault.files.set(path, { text: "", bytes });
+        state.vault.hashes.set(path, hash);
+        imported += 1;
+      } catch (error) {
+        failures.push(`${file.name}: ${error.message}`);
+      }
+    }
+    if (imported) {
+      afterEdit();
+      toast(`Dodano ${imported} plików media. Zapisz vault, aby utrwalić zmiany.`);
+    }
+    if (failures.length) {
+      window.alert("Nie udało się dodać części mediów:\n" + failures.join("\n"));
+    }
+  }
+
+  function deleteMedia(mediaId) {
+    if (!state.vault) return;
+    const media = (state.vault.index.media || []).find((item) => item.id === mediaId);
+    if (!media) return;
+    if (!window.confirm(`Usunąć media „${media.title || media.file}”?`)) return;
+    state.vault.index.media = (state.vault.index.media || []).filter((item) => item.id !== mediaId);
+    state.vault.files.delete(media.file);
+    state.vault.hashes.delete(media.file);
+    if (state.vault.baseFiles.has(media.file)) {
+      state.vault.deletedFiles.add(media.file);
+    }
+    const url = state.mediaUrls.get(media.file);
+    if (url) {
+      URL.revokeObjectURL(url);
+      state.mediaUrls.delete(media.file);
+    }
+    afterEdit();
+  }
+
+  function deleteResearch(researchId) {
+    if (!state.vault) return;
+    const item = (state.vault.index.research || []).find((entry) => entry.id === researchId);
+    if (!item) return;
+    if (!window.confirm(`Usunąć badanie „${item.question || researchId}”?`)) return;
+    state.vault.index.research = (state.vault.index.research || []).filter((entry) => entry.id !== researchId);
+    afterEdit();
+  }
+
+  function openResearchEditor(researchId) {
+    const existing = researchId
+      ? (state.vault.index.research || []).find((item) => item.id === researchId)
+      : null;
+    if (researchId && !existing) return;
+    const research = existing || {
+      question: "",
+      hypothesis: "",
+      status: "open",
+      notes: "",
+      subjectIds: [],
+      sources: [],
+      dossierIds: [],
+      confidence: "unknown",
+    };
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><span>Pytanie badawcze</span><input id="re_question" value="${esc(research.question || "")}"></div>
+        <div class="field"><span>Status</span><select id="re_status">${selectOptions(Object.keys(RESEARCH_STATUS_PL), RESEARCH_STATUS_PL, research.status || "open")}</select></div>
+        <div class="field"><span>Pewność</span><select id="re_confidence">${selectOptions(Object.keys(CONF_PL), CONF_PL, research.confidence || "unknown")}</select></div>
+        <div class="field full"><span>Hipoteza</span><textarea id="re_hypothesis" rows="4">${esc(research.hypothesis || "")}</textarea></div>
+        <div class="field full"><span>Notatki</span><textarea id="re_notes_research" rows="4">${esc(research.notes || "")}</textarea></div>
+        <div class="field full"><span>Osoby</span>${subjectCheckboxes(research.subjectIds || [])}</div>
+        <div class="field full"><span>Źródła</span>${sourceCheckboxes(research.sources || [])}</div>
+        <div class="field full"><span>Dokumenty</span>${dossierCheckboxes(research.dossierIds || [])}</div>
+      </div>`;
+    openEditor(formShell(existing ? "Edytuj badanie" : "Nowe badanie", body, "Zapisz badanie"));
+    $("dialogSave").addEventListener("click", () => {
+      const question = textValue("re_question");
+      if (!question) {
+        window.alert("Pytanie badawcze jest wymagane.");
+        return;
+      }
+      const now = new Date().toISOString();
+      const updated = {
+        id: existing ? existing.id : uniqueId("q"),
+        question,
+        status: textValue("re_status"),
+        confidence: textValue("re_confidence"),
+        hypothesis: $("re_hypothesis").value,
+        notes: $("re_notes_research").value,
+        subjectIds: checkedValues("subjects"),
+        sources: checkedValues("sources"),
+        dossierIds: checkedValues("dossiers"),
+        createdAt: existing && existing.createdAt ? existing.createdAt : now,
+        updatedAt: now,
+      };
+      if (existing) {
+        Object.assign(existing, updated);
+      } else {
+        state.vault.index.research = state.vault.index.research || [];
+        state.vault.index.research.push(updated);
+      }
+      closeEditor();
+      afterEdit();
+    });
+  }
+
+  function renderResearchView() {
+    const items = [...(state.vault.index.research || [])].sort((a, b) =>
+      String(a.question || "").localeCompare(String(b.question || ""), "pl")
+    );
+    const newButton = '<button type="button" class="small primary" data-action="new-research">+ Nowe badanie</button>';
+    if (!items.length) {
+      return `<div class="panel"><div class="panel-head"><h2>Badania</h2>${newButton}</div><div class="empty"><strong>Brak pytań badawczych</strong>Dodaj pierwsze pytanie i hipotezę, aby uporządkować poszukiwania.</div></div>`;
+    }
+    const cards = items.map((item) => {
+      const subjects = (item.subjectIds || [])
+        .map((id) => state.vault.maps.people.get(id))
+        .filter(Boolean)
+        .map((person) => person.displayName || "NN")
+        .join(", ");
+      return `<article class="research-item">
+        <div class="research-head">
+          <h3>${esc(item.question)}</h3>
+          <span class="chip">${esc(RESEARCH_STATUS_PL[item.status] || item.status)}</span>
+        </div>
+        ${item.hypothesis ? `<p class="research-hypothesis">${esc(item.hypothesis)}</p>` : ""}
+        ${subjects ? `<div class="doc-meta">Osoby: ${esc(subjects)}</div>` : ""}
+        ${item.notes ? `<p class="note">${esc(item.notes)}</p>` : ""}
+        <div class="inline-actions">
+          <button type="button" class="small" data-action="edit-research" data-research-id="${esc(item.id)}">Edytuj</button>
+          <button type="button" class="small danger" data-action="delete-research" data-research-id="${esc(item.id)}">Usuń</button>
+        </div>
+      </article>`;
+    }).join("");
+    return `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} pytań</span>${newButton}</div><div class="research-list">${cards}</div></div>`;
+  }
+
+  function renderMediaSection(dossierId) {
+    const mediaItems = (state.vault.index.media || []).filter((item) => item.dossierId === dossierId);
+    const rows = mediaItems.map((media) => {
+      const url = mediaUrl(media);
+      const preview = media.kind === "image" && url
+        ? `<img class="media-thumb" src="${esc(url)}" alt="">`
+        : "";
+      const link = url
+        ? `<a class="media-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Podgląd</a>`
+        : '<span class="muted">brak pliku</span>';
+      return `<div class="media-row">${preview}<div class="media-info"><strong>${esc(media.title || media.file)}</strong><span class="muted">${esc(media.file)} · ${esc(media.contentType || media.kind)}</span><span class="media-actions">${link}<button type="button" class="small danger" data-action="delete-media" data-media-id="${esc(media.id)}">Usuń</button></span></div></div>`;
+    }).join("");
+    return `<section class="inspector-section">
+      <h3>Media</h3>
+      ${rows || '<span class="muted">Brak mediów.</span>'}
+      <div class="inline-actions"><button type="button" class="small" data-action="add-media">Dodaj media</button></div>
+    </section>`;
+  }
+
+  async function createNewVault() {
+    clearStartError();
+    if (typeof window.showDirectoryPicker !== "function") {
+      const archive = Core.writeZip(new Map([
+        ["family-vault.json", JSON.stringify(Core.emptyIndex(), null, 2) + "\n"],
+      ]));
+      downloadBytes(archive, "family-vault.zip");
+      toast("Pobrano pusty vault ZIP. Otwórz go przyciskiem Otwórz ZIP.");
+      return;
+    }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: "readwrite" });
+      for await (const entry of handle.values()) {
+        throw new Error("wybrany katalog nie jest pusty; wybierz pusty katalog");
+      }
+      await handle.getDirectoryHandle("dossiers", { create: true });
+      await handle.getDirectoryHandle("backups", { create: true });
+      await handle.getDirectoryHandle("media", { create: true });
+      await writeFileToDirectory(handle, "family-vault.json", JSON.stringify(Core.emptyIndex(), null, 2) + "\n");
+      await loadDirectoryHandle(handle);
+      toast("Utworzono nowy vault.");
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      showError("Nie udało się utworzyć vaulta: " + error.message);
     }
   }
 
@@ -540,6 +933,24 @@
       case "edit-dossier":
         if (dataset.dossierId) openDossierEditor(dataset.dossierId);
         break;
+      case "delete-dossier":
+        if (dataset.dossierId) deleteDossier(dataset.dossierId);
+        break;
+      case "add-media":
+        $("mediaInput").click();
+        break;
+      case "delete-media":
+        if (dataset.mediaId) deleteMedia(dataset.mediaId);
+        break;
+      case "new-research":
+        openResearchEditor(null);
+        break;
+      case "edit-research":
+        if (dataset.researchId) openResearchEditor(dataset.researchId);
+        break;
+      case "delete-research":
+        if (dataset.researchId) deleteResearch(dataset.researchId);
+        break;
       case "new-source":
         openSourceEditor(null);
         break;
@@ -566,8 +977,101 @@
     if (!state.vault) return;
     state.vault.maps = buildMaps(state.vault.index);
     refreshReport();
+    pushHistorySnapshot();
     state.dirty = true;
     render();
+  }
+
+  function snapshotVaultState() {
+    if (!state.vault) return null;
+    return {
+      index: clone(state.vault.index),
+      files: new Map([...state.vault.files].map(([path, entry]) => [
+        path,
+        {
+          text: entry.text,
+          bytes: entry.bytes ? new Uint8Array(entry.bytes) : new TextEncoder().encode(entry.text || ""),
+        },
+      ])),
+      hashes: new Map(state.vault.hashes),
+      deletedFiles: new Set(state.vault.deletedFiles),
+    };
+  }
+
+  function vaultMatchesBase() {
+    if (!state.vault) return true;
+    if (JSON.stringify(state.vault.index) !== JSON.stringify(state.vault.baseIndex)) return false;
+    if (state.vault.deletedFiles.size) return false;
+    if (state.vault.hashes.size !== state.vault.baseHashes.size) return false;
+    for (const [path, hash] of state.vault.hashes) {
+      if (state.vault.baseHashes.get(path) !== hash) return false;
+    }
+    return true;
+  }
+
+  function ensureSelectionValid() {
+    if (!state.vault) return;
+    const maps = state.vault.maps;
+    if (state.selectedPersonId && !maps.people.has(state.selectedPersonId)) {
+      state.rootId = Core.defaultRootId(state.vault.index);
+      state.selectedPersonId = state.rootId;
+    }
+    if (state.selectedDossierId && !maps.dossiers.has(state.selectedDossierId)) {
+      state.selectedDossierId = null;
+    }
+    if (state.selectedSourceId && !maps.sources.has(state.selectedSourceId)) {
+      state.selectedSourceId = null;
+    }
+  }
+
+  function restoreVaultSnapshot(snapshot) {
+    if (!snapshot || !state.vault) return;
+    state.restoringHistory = true;
+    revokeMediaUrls();
+    state.vault.index = clone(snapshot.index);
+    state.vault.files = new Map([...snapshot.files].map(([path, entry]) => [
+      path,
+      { text: entry.text, bytes: new Uint8Array(entry.bytes) },
+    ]));
+    state.vault.hashes = new Map(snapshot.hashes);
+    state.vault.deletedFiles = new Set(snapshot.deletedFiles);
+    state.vault.maps = buildMaps(state.vault.index);
+    refreshReport();
+    ensureSelectionValid();
+    state.dirty = !vaultMatchesBase();
+    render();
+    state.restoringHistory = false;
+  }
+
+  function resetHistory() {
+    if (!state.vault) {
+      state.undoStack = [];
+      state.redoStack = [];
+      return;
+    }
+    state.undoStack = [snapshotVaultState()];
+    state.redoStack = [];
+  }
+
+  function pushHistorySnapshot() {
+    if (!state.vault || state.restoringHistory) return;
+    state.undoStack.push(snapshotVaultState());
+    if (state.undoStack.length > 25) state.undoStack.shift();
+    state.redoStack = [];
+  }
+
+  function undoVault() {
+    if (!state.vault || state.undoStack.length <= 1) return;
+    const current = state.undoStack.pop();
+    state.redoStack.push(current);
+    restoreVaultSnapshot(state.undoStack[state.undoStack.length - 1]);
+  }
+
+  function redoVault() {
+    if (!state.vault || !state.redoStack.length) return;
+    const next = state.redoStack.pop();
+    state.undoStack.push(next);
+    restoreVaultSnapshot(next);
   }
 
   function deletePerson() {
@@ -584,6 +1088,12 @@
     });
     index.events = index.events.filter((event) => event.personId !== id);
     for (const dossier of index.dossiers) dossier.subjectIds = dossier.subjectIds.filter((subjectId) => subjectId !== id);
+    for (const media of index.media || []) {
+      if (media.personId === id) media.personId = "";
+    }
+    for (const research of index.research || []) {
+      research.subjectIds = (research.subjectIds || []).filter((subjectId) => subjectId !== id);
+    }
     state.rootId = Core.defaultRootId(index);
     state.selectedPersonId = state.rootId;
     state.selectedDossierId = null;
@@ -603,7 +1113,46 @@
     for (const relationship of index.relationships) relationship.sources = (relationship.sources || []).filter((id) => id !== sourceId);
     for (const event of index.events) event.sources = (event.sources || []).filter((id) => id !== sourceId);
     for (const dossier of index.dossiers) dossier.sources = (dossier.sources || []).filter((id) => id !== sourceId);
+    for (const research of index.research || []) {
+      research.sources = (research.sources || []).filter((id) => id !== sourceId);
+    }
+    for (const media of index.media || []) {
+      if (media.sourceId === sourceId) media.sourceId = "";
+    }
     state.selectedSourceId = null;
+    afterEdit();
+  }
+
+  function deleteDossier(dossierId) {
+    if (!state.vault) return;
+    const dossier = state.vault.maps.dossiers.get(dossierId);
+    if (!dossier) return;
+    if (!window.confirm(`Usunąć dokument „${dossier.title || "(bez tytułu)"}”, jego media i plik Markdown? Kopie zostaną zachowane w backups/.`)) return;
+    const path = dossier.file;
+    state.vault.index.dossiers = state.vault.index.dossiers.filter((item) => item.id !== dossierId);
+    state.vault.files.delete(path);
+    state.vault.hashes.delete(path);
+    if (state.vault.baseFiles.has(path)) {
+      state.vault.deletedFiles.add(path);
+    }
+    const attachedMedia = (state.vault.index.media || []).filter((item) => item.dossierId === dossierId);
+    for (const media of attachedMedia) {
+      state.vault.files.delete(media.file);
+      state.vault.hashes.delete(media.file);
+      if (state.vault.baseFiles.has(media.file)) {
+        state.vault.deletedFiles.add(media.file);
+      }
+      const url = state.mediaUrls.get(media.file);
+      if (url) {
+        URL.revokeObjectURL(url);
+        state.mediaUrls.delete(media.file);
+      }
+    }
+    state.vault.index.media = (state.vault.index.media || []).filter((item) => item.dossierId !== dossierId);
+    for (const research of state.vault.index.research || []) {
+      research.dossierIds = (research.dossierIds || []).filter((dossierRef) => dossierRef !== dossierId);
+    }
+    state.selectedDossierId = null;
     afterEdit();
   }
 
@@ -635,6 +1184,8 @@
       ...index.events.map((item) => item.id),
       ...index.sources.map((item) => item.id),
       ...index.dossiers.map((item) => item.id),
+      ...(index.media || []).map((item) => item.id),
+      ...(index.research || []).map((item) => item.id),
     ]);
     let id;
     do {
@@ -680,6 +1231,16 @@
     if (!people.length) return '<div class="check-empty">Brak osób.</div>';
     return `<div class="check-grid">${people.map((person) =>
       `<label><input type="checkbox" name="${esc(name)}" value="${esc(person.id)}"${selectedIds.includes(person.id) ? " checked" : ""}>${esc(person.displayName || "NN")}</label>`
+    ).join("")}</div>`;
+  }
+
+  function dossierCheckboxes(selectedIds, name = "dossiers") {
+    const dossiers = [...state.vault.maps.dossiers.values()].sort((a, b) =>
+      String(a.title || "").localeCompare(String(b.title || ""), "pl")
+    );
+    if (!dossiers.length) return '<div class="check-empty">Brak dokumentów.</div>';
+    return `<div class="check-grid">${dossiers.map((dossier) =>
+      `<label><input type="checkbox" name="${esc(name)}" value="${esc(dossier.id)}"${selectedIds.includes(dossier.id) ? " checked" : ""}>${esc(dossier.title || "(bez tytułu)")}</label>`
     ).join("")}</div>`;
   }
 
@@ -1146,6 +1707,74 @@
     }
   }
 
+  function parseVaultPath(path) {
+    if (path.startsWith("dossiers/") && path.endsWith(".md")) {
+      const fileName = path.slice("dossiers/".length);
+      if (fileName && !fileName.includes("/")) {
+        return {
+          kind: "dossier",
+          id: fileName.slice(0, -".md".length),
+          parentParts: ["dossiers"],
+          fileName,
+        };
+      }
+    }
+    if (path.startsWith("media/")) {
+      const parts = path.split("/");
+      if (parts.length === 3 && parts[1] && parts[2]) {
+        return {
+          kind: "media",
+          id: parts[1],
+          parentParts: ["media", parts[1]],
+          fileName: parts[2],
+        };
+      }
+    }
+    throw new Error("Nieobsługiwana ścieżka pliku: " + path);
+  }
+
+  async function getVaultParentDirectory(root, parsed, create = true) {
+    let directory = root;
+    for (const part of parsed.parentParts) {
+      directory = await directory.getDirectoryHandle(part, { create });
+    }
+    return directory;
+  }
+
+  async function readOptionalVaultFile(root, path) {
+    const parsed = parseVaultPath(path);
+    let directory;
+    try {
+      directory = await getVaultParentDirectory(root, parsed, false);
+    } catch (error) {
+      if (error.name === "NotFoundError") return null;
+      throw error;
+    }
+    return readOptionalBytes(directory, parsed.fileName);
+  }
+
+  async function writeVaultFile(root, path, data) {
+    const parsed = parseVaultPath(path);
+    const directory = await getVaultParentDirectory(root, parsed, true);
+    await writeFileToDirectory(directory, parsed.fileName, data);
+  }
+
+  async function removeVaultFile(root, path) {
+    const parsed = parseVaultPath(path);
+    const directory = await getVaultParentDirectory(root, parsed, false);
+    await directory.removeEntry(parsed.fileName);
+  }
+
+  async function backupMedia(root, mediaId, fileName, currentBytes) {
+    const backups = await root.getDirectoryHandle("backups", { create: true });
+    const mediaBackups = await backups.getDirectoryHandle("media", { create: true });
+    const dot = fileName.lastIndexOf(".");
+    const suffix = dot >= 0 ? fileName.slice(dot) : "";
+    const name = `${mediaId}.${timestampToken()}${suffix}`;
+    await writeFileToDirectory(mediaBackups, name, currentBytes);
+    await pruneDirectory(mediaBackups, `${mediaId}.`, suffix, 5);
+  }
+
   function timestampToken() {
     return `${new Date().toISOString().replace(/[-:.]/g, "")}-${Math.random().toString(36).slice(2, 8)}`;
   }
@@ -1202,32 +1831,44 @@
     const report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
     if (!report.ok) throw new Error("Baza nie przechodzi walidacji: " + (report.errors[0] || "błąd"));
 
-    const dossiersDirectory = await root.getDirectoryHandle("dossiers");
     const changes = [];
     for (const [path, entry] of state.vault.files) {
-      const baseText = state.vault.baseFiles.get(path);
-      if (baseText === entry.text) continue;
-      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) {
-        throw new Error("Nieobsługiwana ścieżka pliku: " + path);
-      }
-      const fileName = path.slice("dossiers/".length);
-      if (!/^[^/]+\.md$/.test(fileName)) {
-        throw new Error("Niebezpieczna nazwa pliku: " + fileName);
-      }
-      const current = await readOptionalBytes(dossiersDirectory, fileName);
-      if (baseText === undefined) {
-        if (current !== null) throw new Error(`Konflikt: plik ${fileName} już istnieje w katalogu dossiers/.`);
-        changes.push({ path, fileName, entry, isNew: true, old: null });
+      const parsed = parseVaultPath(path);
+      const baseHash = state.vault.baseHashes.get(path);
+      if (parsed.kind === "dossier") {
+        const baseText = state.vault.baseFiles.get(path);
+        if (baseText === entry.text) continue;
       } else {
-        if (current === null) throw new Error(`Brak pliku ${fileName} w katalogu dossiers/.`);
-        const baseHash = state.vault.baseHashes.get(path);
-        if (!baseHash) throw new Error("Brak sumy kontrolnej pliku do wykrycia konfliktu.");
+        const currentHash = state.vault.hashes.get(path);
+        if (baseHash && currentHash && baseHash === currentHash) continue;
+      }
+      const current = await readOptionalVaultFile(root, path);
+      if (baseHash === undefined) {
+        if (current !== null) throw new Error(`Konflikt: plik ${path} już istnieje.`);
+        changes.push({ path, parsed, entry, isNew: true, old: null });
+      } else {
+        if (current === null) throw new Error(`Brak pliku ${path}.`);
         const actualHash = await Core.sha256Hex(current);
         if (actualHash !== baseHash) {
-          throw new Error(`Konflikt: plik ${fileName} został zmieniony poza aplikacją.`);
+          throw new Error(`Konflikt: plik ${path} został zmieniony poza aplikacją.`);
         }
-        changes.push({ path, fileName, entry, isNew: false, old: current });
+        changes.push({ path, parsed, entry, isNew: false, old: current });
       }
+    }
+
+    const deletions = [];
+    for (const path of state.vault.deletedFiles) {
+      if (!state.vault.baseFiles.has(path)) continue;
+      const parsed = parseVaultPath(path);
+      const baseHash = state.vault.baseHashes.get(path);
+      if (!baseHash) throw new Error("Brak sumy kontrolnej usuwanego pliku: " + path);
+      const current = await readOptionalVaultFile(root, path);
+      if (current === null) throw new Error(`Brak pliku ${path} do usunięcia.`);
+      const actualHash = await Core.sha256Hex(current);
+      if (actualHash !== baseHash) {
+        throw new Error(`Konflikt: plik ${path} został zmieniony poza aplikacją.`);
+      }
+      deletions.push({ path, parsed, old: current });
     }
 
     const updatedAt = new Date().toISOString();
@@ -1235,14 +1876,19 @@
     newIndex.revision = state.vault.index.revision + 1;
     newIndex.meta.updatedAt = updatedAt;
     for (const change of changes) {
-      const metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
-      if (!metadata) throw new Error("Brak metadanych dokumentu dla " + change.path);
       const bytes = change.entry.bytes || new TextEncoder().encode(change.entry.text);
       let hash = state.vault.hashes.get(change.path);
       if (!hash) {
         hash = await Core.sha256Hex(bytes);
         state.vault.hashes.set(change.path, hash);
       }
+      let metadata;
+      if (change.parsed.kind === "dossier") {
+        metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
+      } else {
+        metadata = (newIndex.media || []).find((item) => item.file === change.path);
+      }
+      if (!metadata) throw new Error("Brak metadanych pliku dla " + change.path);
       metadata.contentHash = hash;
       metadata.sizeBytes = bytes.length;
       metadata.updatedAt = updatedAt;
@@ -1253,26 +1899,48 @@
     await backupIndex(root, currentBytes);
     for (const change of changes) {
       if (!change.old) continue;
-      const metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
-      await backupDossier(root, metadata.id, change.old);
+      if (change.parsed.kind === "dossier") {
+        await backupDossier(root, change.parsed.id, change.old);
+      } else {
+        await backupMedia(root, change.parsed.id, change.parsed.fileName, change.old);
+      }
+    }
+    for (const deletion of deletions) {
+      if (deletion.parsed.kind === "dossier") {
+        await backupDossier(root, deletion.parsed.id, deletion.old);
+      } else {
+        await backupMedia(root, deletion.parsed.id, deletion.parsed.fileName, deletion.old);
+      }
     }
 
     const written = [];
+    const removed = [];
     try {
       for (const change of changes) {
-        await writeFileToDirectory(
-          dossiersDirectory,
-          change.fileName,
+        await writeVaultFile(
+          root,
+          change.path,
           change.entry.bytes || new TextEncoder().encode(change.entry.text)
         );
         written.push(change);
       }
+      for (const deletion of deletions) {
+        await removeVaultFile(root, deletion.path);
+        removed.push(deletion);
+      }
       await writeFileToDirectory(root, "family-vault.json", JSON.stringify(newIndex, null, 2) + "\n");
     } catch (error) {
+      for (const deletion of removed.reverse()) {
+        try {
+          await writeVaultFile(root, deletion.path, deletion.old);
+        } catch (rollbackError) {
+          console.error("Nie udało się przywrócić usuniętego pliku", rollbackError);
+        }
+      }
       for (const change of written.reverse()) {
         try {
-          if (change.isNew) await dossiersDirectory.removeEntry(change.fileName);
-          else if (change.old) await writeFileToDirectory(dossiersDirectory, change.fileName, change.old);
+          if (change.isNew) await removeVaultFile(root, change.path);
+          else if (change.old) await writeVaultFile(root, change.path, change.old);
         } catch (rollbackError) {
           console.error("Nie udało się cofnąć zapisu pliku", rollbackError);
         }
@@ -1286,7 +1954,9 @@
     state.vault.baseIndex = clone(newIndex);
     state.vault.baseFiles = new Map([...state.vault.files].map(([path, entry]) => [path, entry.text]));
     state.vault.baseHashes = new Map(state.vault.hashes);
+    state.vault.deletedFiles.clear();
     state.dirty = false;
+    resetHistory();
     render();
     toast("Zapisano vault.");
   }
@@ -1294,6 +1964,29 @@
   async function exportZip() {
     const report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
     if (!report.ok) throw new Error("Baza nie przechodzi walidacji: " + (report.errors[0] || "błąd"));
+    const deletions = [];
+    for (const path of state.vault.deletedFiles) {
+      if (!state.vault.baseFiles.has(path)) continue;
+      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) {
+        throw new Error("Nieobsługiwana ścieżka usuwania: " + path);
+      }
+      const fileName = path.slice("dossiers/".length);
+      if (!/^[^/]+\.md$/.test(fileName)) {
+        throw new Error("Niebezpieczna nazwa usuwania: " + fileName);
+      }
+      const current = await readOptionalBytes(dossiersDirectory, fileName);
+      if (current === null) throw new Error(`Brak pliku ${fileName} do usunięcia.`);
+      const baseHash = state.vault.baseHashes.get(path);
+      if (!baseHash) throw new Error("Brak sumy kontrolnej pliku do usunięcia.");
+      const actualHash = await Core.sha256Hex(current);
+      if (actualHash !== baseHash) {
+        throw new Error(`Konflikt: plik ${fileName} został zmieniony poza aplikacją.`);
+      }
+      const oldMetadata = currentIndex.dossiers.find((dossier) => dossier.file === path);
+      if (!oldMetadata) throw new Error("Brak metadanych usuwanego dokumentu: " + path);
+      deletions.push({ path, fileName, old: current, dossierId: oldMetadata.id });
+    }
+
     const updatedAt = new Date().toISOString();
     const newIndex = clone(state.vault.index);
     newIndex.revision = state.vault.index.revision + 1;
@@ -1312,7 +2005,6 @@
     const entries = new Map();
     entries.set("family-vault.json", encoder.encode(JSON.stringify(newIndex, null, 2) + "\n"));
     for (const [path, entry] of state.vault.files) {
-      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) continue;
       entries.set(path, entry.bytes || encoder.encode(entry.text));
     }
     const archive = Core.writeZip(entries);
@@ -1326,7 +2018,9 @@
     state.vault.baseIndex = clone(newIndex);
     state.vault.baseFiles = new Map([...state.vault.files].map(([path, entry]) => [path, entry.text]));
     state.vault.baseHashes = new Map(state.vault.hashes);
+    state.vault.deletedFiles.clear();
     state.dirty = false;
+    resetHistory();
     render();
     toast("Pobrano nowy ZIP. Zastąp nim plik źródłowy.");
   }
@@ -1363,7 +2057,8 @@
       : `<div class="empty"><strong>Brak osób</strong>Zmień frazę wyszukiwania.</div>`;
     $("stats").textContent =
       `${index.people.length} osób · ${index.relationships.length} relacji · ` +
-      `${index.events.length} wydarzeń · ${index.sources.length} źródeł · ${index.dossiers.length} dokumentów`;
+      `${index.events.length} wydarzeń · ${index.sources.length} źródeł · ` +
+      `${index.dossiers.length} dokumentów · ${(index.media || []).length} mediów`;
   }
 
   function renderToolbar() {
@@ -1422,6 +2117,8 @@
       $("mainView").innerHTML = renderDocumentsView();
     } else if (state.tab === "sources") {
       $("mainView").innerHTML = renderSourcesView();
+    } else if (state.tab === "research") {
+      $("mainView").innerHTML = renderResearchView();
     } else if (state.tab === "search") {
       $("mainView").innerHTML = renderSearchView();
     } else {
@@ -1537,7 +2234,10 @@
           <h2>${esc(dossier.title)}</h2>
           <div class="doc-meta">${subjects ? `Osoby: ${subjects}` : "Bez powiązanych osób"}</div>
           ${tags}
-          <div class="inline-actions"><button type="button" class="small" data-action="edit-dossier" data-dossier-id="${esc(dossier.id)}">Edytuj dokument</button></div>
+          <div class="inline-actions">
+            <button type="button" class="small" data-action="edit-dossier" data-dossier-id="${esc(dossier.id)}">Edytuj dokument</button>
+            <button type="button" class="small danger" data-action="delete-dossier" data-dossier-id="${esc(dossier.id)}">Usuń dokument</button>
+          </div>
         </header>
         <div class="markdown">${content}</div>
       </article>`;
@@ -1605,7 +2305,17 @@
           </button>`).join("")}</div>
       </section>`);
     }
-    const total = result.people.length + result.events.length + result.sources.length + result.dossiers.length;
+    if (result.research.length) {
+      sections.push(`<section class="search-group">
+        <h3>Badania <span class="muted">${result.research.length}</span></h3>
+        <div class="search-list">${result.research.map((item) => `
+          <button type="button" class="search-item" data-action="edit-research" data-research-id="${esc(item.id)}">
+            <span class="search-item-title">${esc(item.question || item.id)}</span>
+            <span class="search-item-meta">${esc(RESEARCH_STATUS_PL[item.status] || item.status)}${item.hypothesis ? " · " + esc(item.hypothesis) : ""}</span>
+          </button>`).join("")}</div>
+      </section>`);
+    }
+    const total = result.people.length + result.events.length + result.sources.length + result.dossiers.length + result.research.length;
     if (!total) {
       return `<div class="empty"><strong>Brak wyników</strong>Nie znaleziono dopasowań w osobach, wydarzeniach, źródłach ani treści dokumentów.</div>`;
     }
@@ -1835,10 +2545,12 @@
       </div>
       <div class="inline-actions">
         <button type="button" class="small primary" data-action="edit-dossier" data-dossier-id="${esc(dossier.id)}">Edytuj dokument</button>
+        <button type="button" class="small danger" data-action="delete-dossier" data-dossier-id="${esc(dossier.id)}">Usuń dokument</button>
       </div>
       ${tags}
       <section class="inspector-section"><h3>Osoby</h3>${subjects}</section>
       <section class="inspector-section"><h3>Źródła</h3>${sources}</section>
+      ${renderMediaSection(dossier.id)}
       <section class="inspector-section">
         <h3>Plik</h3>
         <p class="muted">${esc(dossier.file)}</p>
