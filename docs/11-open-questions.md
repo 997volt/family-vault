@@ -95,10 +95,10 @@ Rozstrzygnięte w Fazach 4–6:
 - historia — cofanie/ponawianie w sesji, trwałe backupy i przywracanie z UI dla katalogu,
 - prywatność eksportu — `--privacy`/`--redact` i dialog UI,
 - profile agentów — `reader`/`editor`/`admin` + `--hide-private`,
-- import CSV/GEDCOM — wdrożony przez CLI/MCP.
+- import/eksport CSV/GEDCOM — wdrożony w UI, CLI i MCP.
 
 Do potwierdzenia:
 
 - czy UI ma obsługiwać wiele korzeni drzewa od razu,
-- czy import struktur ma trafić także do UI,
-- czy `--hide-private` ma być twardym ACL zamiast filtrem aplikacji.
+- czy `--hide-private` ma być twardym ACL zamiast filtrem aplikacji,
+- czy historia kopii ma być dostępna również w trybie ZIP (backupy nie są częścią ZIP-a).

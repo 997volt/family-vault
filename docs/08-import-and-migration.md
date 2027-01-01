@@ -1,6 +1,6 @@
 # Import, eksport i migracja
 
-> **Stan Phase 7:** import Markdown, mediów, CSV/GEDCOM, eksport/import ZIP przez CLI/UI oraz wyszukiwanie pełnotekstowe są zaimplementowane.
+> **Stan Phase 8:** import i eksport Markdown/mediów/CSV/GEDCOM, eksport/import ZIP przez CLI/UI oraz wyszukiwanie pełnotekstowe są zaimplementowane.
 
 ## 1. Zasady
 
@@ -159,4 +159,5 @@ Nie należy obiecywać pełnej zgodności GEDCOM bez testów.
 - Relacje: `id`, `type`, `parent`, `child`, `personA`, `personB`, `qualifier`, `status`, `notes`, `sources`, `confidence`.
 - Źródła: `id`, `title`, `author`, `publication`, `date`, `url`, `citation`, `accessed`, `notes`.
 - `import-gedcom` importuje podstawowe dane: `INDI` (imię/nazwisko, płeć, BIRT/DEAT/BURI, notatki) oraz `FAM` (HUSB/WIFE/CHIL). Nie importuje źródeł, multimediów ani pełnych cytowań GEDCOM.
-- Import jest dostępny przez CLI/MCP; UI nie ma jeszcze osobnego importu struktur.
+- Import i eksport struktur są dostępne w UI (zakładka **Dane**), CLI i MCP; eksport obejmuje osoby, relacje, źródła i podstawowy GEDCOM.
+- Eksport GEDCOM grupuje małżonków i dzieci w rodziny; nie eksportuje źródeł ani multimediów GEDCOM.

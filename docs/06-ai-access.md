@@ -1,6 +1,6 @@
 # Dostęp agentów AI — MCP i CLI
 
-> **Stan Phase 7:** CLI i MCP obsługują odczyt, zapis, import, media, badania, profile uprawnień i ukrywanie prywatnych rekordów. Domyślnie działają w trybie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest eksportowany/importowany przez CLI i UI, bo MCP nie przyjmuje ścieżek plików.
+> **Stan Phase 8:** CLI i MCP obsługują odczyt, zapis, import, eksport CSV/GEDCOM, media, badania, profile i ukrywanie prywatnych rekordów. Domyślnie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest obsługiwany przez CLI/UI, bo MCP nie przyjmuje ścieżek plików.
 
 ## 1. Zasady
 
@@ -76,6 +76,8 @@ python3 -m family_vault --vault /path/to/private-vault --profile editor \
   import-csv --kind people --content - < /path/to/people.csv
 python3 -m family_vault --vault /path/to/private-vault --profile editor \
   import-gedcom --content - < /path/to/family.ged
+python3 -m family_vault --vault /path/to/private-vault export-csv --kind people
+python3 -m family_vault --vault /path/to/private-vault export-gedcom
 python3 -m family_vault --vault /path/to/private-vault --allow-write \
   export-zip --output /path/to/vault-export.zip --privacy public --redact notes,urls
 python3 -m family_vault --vault /path/to/new-vault --allow-write \
@@ -100,6 +102,7 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `list_dossiers` | Lista dokumentów bez treści. |
 | `list_media` | Lista metadanych mediów. |
 | `list_research` | Lista pytań i hipotez badawczych. |
+| `export_csv`, `export_gedcom` | Eksport CSV osób/relacji/źródeł oraz podstawowego GEDCOM. |
 | `get_dossier` | Metadane + treść dokumentu Markdown. |
 | `search_dossiers` | Wyszukiwanie w tytułach i treści dokumentów. |
 | `validate_vault` | Raport błędów i ostrzeżeń. |

@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 7:** UI i CLI/MCP obsługują edycję, import, media, badania, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
+> **Stan Phase 8:** UI i CLI/MCP obsługują edycję, import/eksport, media, badania, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
 
 ## 1. Model prywatności
 
@@ -152,3 +152,10 @@ Te elementy nie są częścią pierwszej implementacji i wymagają osobnych decy
 - Profile agentów (`reader`, `editor`, `admin`) ograniczają operacje zapisu; `editor` nie ma dostępu do mediów, usuwania, indeksu ani ZIP.
 - `--hide-private` ukrywa prywatne dokumenty/media i blokuje ich zapis. To filtr aplikacji, nie szyfrowanie; użytkownik z dostępem do plików nadal widzi dane na dysku.
 - Historia kopii jest sesyjna w UI (do 25 stanów), a trwałe kopie leżą w `backups/`; przywracanie z UI zapisuje się dopiero przez **Zapisz**.
+
+
+## Paczka kopii
+
+- Paczka ZIP z historii zawiera wszystkie pliki z `backups/` i może zawierać prywatne treści — traktuj ją jak pełny vault.
+- Podgląd przywracania nie zapisuje zmian; dopiero **Zapisz** utrwala przywróconą wersję.
+- Przywracanie indeksu dopasowuje pliki dokumentów/mediów po `contentHash`; brak dopasowania oznacza zachowanie bieżącego pliku i ostrzeżenie.

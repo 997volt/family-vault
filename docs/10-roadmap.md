@@ -10,7 +10,8 @@
 - **Faza 5 — import, eksport, wyszukiwanie:** zakończona. Import Markdown, ZIP i indeks, wyszukiwanie pełnotekstowe.
 - **Faza 6 — dopracowanie i rozszerzenia:** zakończona dla wybranego zakresu. Usuwanie dokumentów, nowy vault, media, badania, undo/redo.
 - **Faza 7 — prywatność, historia i import strukturalny:** zakończona. Filtry eksportu, profile, `--hide-private`, historia kopii, dostępność i CSV/GEDCOM.
-- **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów, import struktur z UI, szyfrowanie (odroczone).
+- **Faza 8 — interoperacyjność i jakość:** zakończona. Import/eksport CSV/GEDCOM w UI, podgląd historii i paczka kopii, indeks wyszukiwania, paginacja, dostępność.
+- **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów i multimediów, szyfrowanie (odroczone).
 
 ## Faza 1 — fundament danych (zakończona)
 
@@ -147,3 +148,8 @@ Pozostałe kandydatury (poza wybranym zakresem Fazy 6):
 ## Faza 7 — prywatność, historia i import strukturalny (zakończona)
 
 > Zrealizowane: filtr eksportu według `privacy` i redakcja pól, profile `reader/editor/admin`, `--hide-private`, historia kopii w UI, skróty klawiaturowe/debounce/lazy media oraz import CSV i podstawowy GEDCOM przez CLI/MCP.
+
+
+## Faza 8 — interoperacyjność i jakość (zakończona)
+
+> Zrealizowane: import/eksport CSV/GEDCOM w UI i CLI/MCP, podgląd przywracania z dopasowaniem plików, paczka kopii ZIP, indeks wyszukiwania, paginacja list/wyników, pułapka fokusu, skip link i `aria-live`.

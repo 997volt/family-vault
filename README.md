@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–7 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research questions, undo history, privacy-filtered export, agent profiles and CSV/GEDCOM import.**
+**Status: Phases 1–8 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange and accessibility/performance hardening.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -91,12 +91,19 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - szybsze wyszukiwanie (debounce), obsługa klawiatury zakładek, `Ctrl+K`, leniwe media i `prefers-reduced-motion`,
 - import CSV osób, relacji i źródeł oraz podstawowy import GEDCOM (osoby + relacje rodzinne).
 
+### Faza 8 — interoperacyjność i jakość (zakończona)
+
+- import i eksport CSV/GEDCOM w UI (zakładka **Dane**),
+- eksport CSV/GEDCOM przez CLI i MCP,
+- podgląd zmian przed przywróceniem kopii, dopasowywanie plików dokumentów/mediów po hashu, paczka kopii ZIP,
+- indeks wyszukiwania budowany raz na zmianę stanu, paginacja list i wyników, test z 2000 syntetycznych osób,
+- pułapka fokusu i przywracanie fokusu w dialogach, skip link, `aria-live` wyników, `aria-controls` zakładek.
+
 ### Jeszcze nie ma
 
-- importu CSV/GEDCOM z UI (dostępny przez CLI/MCP),
 - pełnej historii kopii w trybie ZIP (backupy nie są częścią ZIP-a),
 - szyfrowania w aplikacji (decyzja: na tym etapie brak),
-- testów wydajnościowych naprawdę dużych vaultów.
+- dalszych testów wydajnościowych na naprawdę dużych vaultach i mediach.
 
 ## Co jest w repozytorium
 
@@ -115,7 +122,7 @@ Nie ma tu:
 
 ## Szybki start
 
-### UI (Faza 7)
+### UI (Faza 8)
 
 Otwórz `app/index.html` w Chrome/Edge albo skorzystaj z hostowanej wersji statycznej (same pliki UI, bez danych). Kod UI nie zawiera danych użytkownika; dane pozostają w wybranym katalogu vaulta.
 
@@ -126,7 +133,8 @@ Otwórz `app/index.html` w Chrome/Edge albo skorzystaj z hostowanej wersji staty
 5. Użyj **Cofnij**/**Ponów**, skrótu `Ctrl+Z`/`Ctrl+Shift+Z` dla zmian w sesji, zakładki **Szukaj** dla pełnotekstowego wyszukiwania, a w **Dokumentach** — **Importuj .md** dla pojedynczego lub wielu plików.
 6. Możesz utworzyć nowy pusty vault przyciskiem **Nowy vault** na ekranie startowym.
 7. **Eksport ZIP** pozwala wybrać widoczność (`public`/`family`/`private`) i redakcję pól indeksu.
-8. Zakładka **Historia** (dla katalogu z File System Access API) pokazuje kopie i pozwala je przywrócić; `Ctrl+K` otwiera wyszukiwanie.
+8. Zakładka **Historia** (dla katalogu z File System Access API) pokazuje kopie, podgląd zmian i paczkę kopii ZIP; `Ctrl+K` otwiera wyszukiwanie.
+9. Zakładka **Dane** pozwala importować i eksportować CSV/GEDCOM bez opuszczania aplikacji.
 
 Przykład struktury vaulta:
 
@@ -256,6 +264,7 @@ Decyzje architektoniczne:
 - [ADR 0009 — import/eksport i wyszukiwanie](docs/decisions/0009-import-export-search.md)
 - [ADR 0010 — media, badania i historia zmian](docs/decisions/0010-media-research-history.md)
 - [ADR 0011 — filtry prywatności, profile agentów i import strukturalny](docs/decisions/0011-privacy-profiles-and-import.md)
+- [ADR 0012 — interoperacyjność, historia i jakość](docs/decisions/0012-interoperability-history-quality.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -263,7 +272,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–7: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport, media, badania, CSV/GEDCOM.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–8: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media, badania.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności
