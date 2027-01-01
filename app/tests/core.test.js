@@ -246,6 +246,37 @@ test("detects invalid dates and inline dossier content", async () => {
   assert.ok(report.errors.some((error) => error.includes("inline content")));
 });
 
+test("detects impossible textual dates and death before birth", async () => {
+  const fixture = await makeFixture();
+  const index = clone(fixture.index);
+  index.people[0].birth = {
+    date: { text: "31 lutego 2020", year: 2020, qualifier: "exact" },
+    place: "",
+    note: "",
+  };
+  index.people[0].death = {
+    date: { text: "", year: 1990, qualifier: "exact" },
+    place: "",
+    note: "",
+  };
+  const report = core.validateIndex(index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, false);
+  assert.ok(report.errors.some((error) => error.includes("calendar date")));
+  assert.ok(report.errors.some((error) => error.includes("death date must not precede birth date")));
+});
+
+test("accepts valid Polish textual dates", async () => {
+  const fixture = await makeFixture();
+  const index = clone(fixture.index);
+  index.people[0].birth = {
+    date: { text: "29 lutego 2020", year: 2020, qualifier: "exact" },
+    place: "",
+    note: "",
+  };
+  const report = core.validateIndex(index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, true, JSON.stringify(report));
+});
+
 test("reports missing files, hash mismatch, and orphan files", async () => {
   const fixture = await makeFixture();
   const missing = core.validateIndex(

@@ -1926,6 +1926,41 @@
     return value;
   }
 
+  function firstValidationError(kind, collection, candidate) {
+    const probe = clone(state.vault.index);
+    const items = probe[collection] || [];
+    const position = items.findIndex((item) => item.id === candidate.id);
+    if (position >= 0) items[position] = candidate;
+    else items.push(candidate);
+    const report = Core.validateIndex(probe, fileTexts(), state.vault.hashes);
+    const prefix = `${kind} ${candidate.id}`;
+    return report.errors.find((error) =>
+      error === prefix || error.startsWith(`${prefix}.`) || error.startsWith(`${prefix}:`)
+    ) || "";
+  }
+
+  function fieldForValidationError(message, kind) {
+    const text = String(message || "").toLowerCase();
+    if (kind === "person") {
+      for (const life of ["birth", "death", "burial"]) {
+        if (text.includes(`.${life}.date.year`)) return `pe_${life}_year`;
+        if (text.includes(`.${life}.date`)) return `pe_${life}_text`;
+        if (text.includes(`.${life}.place`)) return `pe_${life}_place`;
+        if (text.includes(`.${life}.note`)) return `pe_${life}_note`;
+      }
+      if (text.includes("death date must not precede birth date")) return "pe_death_year";
+      if (text.includes(".displayname")) return "pe_name";
+    }
+    if (kind === "event") {
+      if (text.includes(".date.year")) return "ee_year";
+      if (text.includes(".date")) return "ee_text";
+      if (text.includes(".place")) return "ee_place";
+      if (text.includes(".title")) return "ee_title";
+      if (text.includes(".description")) return "ee_description";
+    }
+    return "";
+  }
+
   function checkedValues(name) {
     return [...document.querySelectorAll(`#editorDialog input[name="${name}"]:checked`)].map((input) => input.value);
   }
@@ -2087,6 +2122,16 @@
         notes: $("pe_notes").value,
         sources: checkedValues("sources"),
       });
+      const validationError = firstValidationError("person", "people", updated);
+      if (validationError) {
+        showFieldError(
+          humanizeValidationMessage(validationError, {
+            [`person:${updated.id}`]: updated.displayName || "NN",
+          }),
+          fieldForValidationError(validationError, "person")
+        );
+        return;
+      }
       if (existing) {
         Object.assign(existing, updated);
       } else {
@@ -2148,6 +2193,16 @@
         sources: checkedValues("sources"),
         confidence: textValue("ee_conf"),
       };
+      const validationError = firstValidationError("event", "events", updated);
+      if (validationError) {
+        showFieldError(
+          humanizeValidationMessage(validationError, {
+            [`event:${updated.id}`]: updated.title || "(bez tytułu)",
+          }),
+          fieldForValidationError(validationError, "event")
+        );
+        return;
+      }
       if (existing) {
         Object.assign(existing, updated);
       } else {
@@ -2296,7 +2351,15 @@
       }
       const report = Core.validateIndex(probe, fileTexts(), state.vault.hashes);
       if (!report.ok) {
-        showFieldError(humanizeValidationMessage(report.errors[0] || "Nieprawidłowa relacja."), "re_other");
+        const selectedPerson = state.vault.maps.people.get(selectedId);
+        const otherPerson = state.vault.maps.people.get(otherId);
+        const relationLabel = `${selectedPerson ? (selectedPerson.displayName || "NN") : selectedId} – ${otherPerson ? (otherPerson.displayName || "NN") : otherId}`;
+        showFieldError(
+          humanizeValidationMessage(report.errors[0] || "Nieprawidłowa relacja.", {
+            [`relationship:${relationship.id}`]: relationLabel,
+          }),
+          "re_other"
+        );
         return;
       }
       if (existing) {
@@ -3338,6 +3401,7 @@
       "contentHash does not match media file": "suma kontrolna nie odpowiada plikowi mediów",
       "contentHash does not match file content": "suma kontrolna nie odpowiada treści pliku",
       "sizeBytes does not match file size": "rozmiar nie odpowiada rozmiarowi pliku",
+      "death date must not precede birth date": "data śmierci nie może poprzedzać daty urodzenia",
     };
     if (Object.prototype.hasOwnProperty.call(exact, text)) return exact[text];
     let match;
@@ -3408,11 +3472,14 @@
     return `<li><strong>${esc(label)}</strong> ${name}${detail ? ` — ${esc(detail)}` : ""}</li>`;
   }
 
-  function humanizeValidationMessage(raw) {
+  function humanizeValidationMessage(raw, displayNames = null) {
     const entity = parseValidationEntity(raw);
     if (!entity) return humanizeValidationDetail(raw);
     const label = VALIDATION_KIND_PL[entity.kind] || entity.kind;
-    const name = entityName(entity.kind, entity.id);
+    const key = `${entity.kind}:${entity.id}`;
+    const name = displayNames && Object.prototype.hasOwnProperty.call(displayNames, key)
+      ? displayNames[key]
+      : entityName(entity.kind, entity.id);
     const detail = humanizeValidationDetail(entity.rest);
     return `${label} ${name}${detail ? ` — ${detail}` : ""}`;
   }

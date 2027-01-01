@@ -89,6 +89,43 @@ class SchemaValidationTests(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertTrue(any("calendar date" in error for error in report["errors"]))
 
+    def test_invalid_textual_calendar_date_is_error(self) -> None:
+        index = sample_index()
+        index["people"][0]["birth"] = {
+            "date": {"text": "31 lutego 2020", "year": 2020, "qualifier": "exact"},
+            "place": "",
+            "note": "",
+        }
+        report = validate_index(normalize_index(index))
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("calendar date" in error for error in report["errors"]))
+
+    def test_death_before_birth_is_error(self) -> None:
+        index = sample_index()
+        index["people"][0]["birth"] = {
+            "date": {"text": "", "year": 2000, "qualifier": "exact"},
+            "place": "",
+            "note": "",
+        }
+        index["people"][0]["death"] = {
+            "date": {"text": "", "year": 1990, "qualifier": "exact"},
+            "place": "",
+            "note": "",
+        }
+        report = validate_index(normalize_index(index))
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("death date must not precede birth date" in error for error in report["errors"]))
+
+    def test_valid_polish_textual_date_passes(self) -> None:
+        index = sample_index()
+        index["people"][0]["birth"] = {
+            "date": {"text": "29 lutego 2020", "year": 2020, "qualifier": "exact"},
+            "place": "",
+            "note": "",
+        }
+        report = validate_index(normalize_index(index))
+        self.assertTrue(report["ok"], report)
+
     def test_month_without_year_is_error(self) -> None:
         index = sample_index()
         index["events"][0]["date"] = {

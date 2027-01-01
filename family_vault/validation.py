@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _datetime
 import hashlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,122 @@ def _check_sources(
             errors.append(f"{label}: unknown source {source_id!r}")
 
 
+_MONTH_WORDS = {
+    "stycznia": 1,
+    "styczeń": 1,
+    "lutego": 2,
+    "luty": 2,
+    "marca": 3,
+    "marzec": 3,
+    "kwietnia": 4,
+    "kwiecień": 4,
+    "maja": 5,
+    "maj": 5,
+    "czerwca": 6,
+    "czerwiec": 6,
+    "lipca": 7,
+    "lipiec": 7,
+    "sierpnia": 8,
+    "sierpień": 8,
+    "września": 9,
+    "wrzesień": 9,
+    "października": 10,
+    "październik": 10,
+    "listopada": 11,
+    "listopad": 11,
+    "grudnia": 12,
+    "grudzień": 12,
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sept": 9,
+    "sep": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+_MONTH_PATTERN = "|".join(sorted((re.escape(word) for word in _MONTH_WORDS), key=len, reverse=True))
+_TEXT_DATE_RE = re.compile(
+    rf"(?:^|[^0-9])(\d{{1,2}})\s+({_MONTH_PATTERN})(?:\s+(\d{{1,4}}))?(?![0-9])",
+    re.IGNORECASE,
+)
+_ISO_DATE_RE = re.compile(r"(?:^|[^0-9])(\d{4})-(\d{1,2})-(\d{1,2})(?![0-9])")
+_YEAR_RE = re.compile(r"\b(1\d{3}|2\d{3})\b")
+
+
+def _parse_date_text(value: Any) -> tuple[int | None, int | None, int | None]:
+    text = str(value or "")
+    if not text.strip():
+        return (None, None, None)
+    match = _TEXT_DATE_RE.search(text)
+    if match:
+        day = int(match.group(1))
+        month = _MONTH_WORDS[match.group(2).lower()]
+        year = int(match.group(3)) if match.group(3) else None
+        return (year, month, day)
+    match = _ISO_DATE_RE.search(text)
+    if match:
+        return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    match = _YEAR_RE.search(text)
+    if match:
+        return (int(match.group(1)), None, None)
+    return (None, None, None)
+
+
+def _date_year(value: Any) -> int | None:
+    if not isinstance(value, dict):
+        return None
+    year = value.get("year")
+    if _is_int(year):
+        return year
+    return _parse_date_text(value.get("text"))[0]
+
+
+def _date_year_bounds(value: Any) -> tuple[int | None, int | None] | None:
+    year = _date_year(value)
+    if year is None:
+        return None
+    qualifier = value.get("qualifier")
+    if qualifier == "before":
+        return (None, year - 1)
+    if qualifier == "after":
+        return (year + 1, None)
+    return (year, year)
+
+
+def _check_life_chronology(person: dict[str, Any], label: str, errors: list[str]) -> None:
+    birth = person.get("birth")
+    death = person.get("death")
+    if not isinstance(birth, dict) or not isinstance(birth.get("date"), dict):
+        return
+    if not isinstance(death, dict) or not isinstance(death.get("date"), dict):
+        return
+    birth_bounds = _date_year_bounds(birth["date"])
+    death_bounds = _date_year_bounds(death["date"])
+    if not birth_bounds or not death_bounds:
+        return
+    birth_min, _ = birth_bounds
+    _, death_max = death_bounds
+    if birth_min is not None and death_max is not None and birth_min > death_max:
+        errors.append(f"{label}: death date must not precede birth date")
+
+
 def _check_date(value: Any, label: str, errors: list[str]) -> None:
     if value is None:
         return
@@ -121,6 +238,19 @@ def _check_date(value: Any, label: str, errors: list[str]) -> None:
             _datetime.date(year, month, day)
         except ValueError:
             errors.append(f"{label}: invalid calendar date")
+    if isinstance(text, str) and month is None and day is None:
+        parsed_year, parsed_month, parsed_day = _parse_date_text(text)
+        if parsed_month is not None:
+            text_year = year if year is not None else parsed_year
+            if text_year is None:
+                errors.append(f"{label}: month/day require a year")
+            elif not 1 <= text_year <= 2200:
+                errors.append(f"{label}.year: expected 1..2200")
+            else:
+                try:
+                    _datetime.date(text_year, parsed_month, parsed_day)
+                except ValueError:
+                    errors.append(f"{label}: invalid calendar date")
     if not text and year is None and month is None and day is None:
         errors.append(f"{label}: empty date object")
 
@@ -426,6 +556,7 @@ def validate_index(
         _check_enum(person.get("confidence"), CONFIDENCE, f"{label}.confidence", errors)
         for field in ("birth", "death", "burial"):
             _check_life_event(person.get(field), f"{label}.{field}", errors)
+        _check_life_chronology(person, label, errors)
         _check_string_list(person.get("occupations"), f"{label}.occupations", errors)
         _check_string(person.get("notes"), f"{label}.notes", errors)
         _check_sources(person, label, sids, errors)
