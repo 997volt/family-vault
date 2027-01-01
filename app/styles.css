@@ -1064,7 +1064,8 @@ a {
   min-width: 0;
 }
 
-.field > span {
+.field > span,
+.field > label {
   color: var(--muted);
   font-size: 12px;
 }

@@ -846,11 +846,11 @@
     };
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Pytanie badawcze</span><input id="re_question" value="${esc(research.question || "")}"></div>
-        <div class="field"><span>Status</span><select id="re_status">${selectOptions(Object.keys(RESEARCH_STATUS_PL), RESEARCH_STATUS_PL, research.status || "open")}</select></div>
-        <div class="field"><span>Pewność</span><select id="re_confidence">${selectOptions(Object.keys(CONF_PL), CONF_PL, research.confidence || "unknown")}</select></div>
-        <div class="field full"><span>Hipoteza</span><textarea id="re_hypothesis" rows="4">${esc(research.hypothesis || "")}</textarea></div>
-        <div class="field full"><span>Notatki</span><textarea id="re_notes_research" rows="4">${esc(research.notes || "")}</textarea></div>
+        <div class="field full"><label for="re_question">Pytanie badawcze</label><input id="re_question" value="${esc(research.question || "")}"></div>
+        <div class="field"><label for="re_status">Status</label><select id="re_status">${selectOptions(Object.keys(RESEARCH_STATUS_PL), RESEARCH_STATUS_PL, research.status || "open")}</select></div>
+        <div class="field"><label for="re_confidence">Pewność</label><select id="re_confidence">${selectOptions(Object.keys(CONF_PL), CONF_PL, research.confidence || "unknown")}</select></div>
+        <div class="field full"><label for="re_hypothesis">Hipoteza</label><textarea id="re_hypothesis" rows="4">${esc(research.hypothesis || "")}</textarea></div>
+        <div class="field full"><label for="re_notes_research">Notatki</label><textarea id="re_notes_research" rows="4">${esc(research.notes || "")}</textarea></div>
         <div class="field full"><span>Osoby</span>${subjectCheckboxes(research.subjectIds || [])}</div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(research.sources || [])}</div>
         <div class="field full"><span>Dokumenty</span>${dossierCheckboxes(research.dossierIds || [])}</div>
@@ -1183,7 +1183,7 @@
   function openStructuredImportDialog() {
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Format danych</span>
+        <div class="field full"><label for="st_kind">Format danych</label>
           <select id="st_kind">
             <option value="people">CSV — osoby</option>
             <option value="relationships">CSV — relacje</option>
@@ -1191,7 +1191,7 @@
             <option value="gedcom">GEDCOM — osoby i rodziny</option>
           </select>
         </div>
-        <div class="field full"><span>Plik</span>
+        <div class="field full"><label for="st_file">Plik</label>
           <input id="st_file" type="file" accept=".csv,.tsv,.txt,.ged,.gedcom,text/csv,text/plain">
         </div>
       </div>
@@ -1820,13 +1820,13 @@
   function eventInputs(prefix, event, includeNote = false) {
     const date = event && event.date ? event.date : {};
     const noteField = includeNote
-      ? `<div class="field full"><span>Notatka daty</span><textarea id="${prefix}_note" rows="2">${esc(event && event.note ? event.note : "")}</textarea></div>`
+      ? `<div class="field full"><label for="${prefix}_note">Notatka daty</label><textarea id="${prefix}_note" rows="2">${esc(event && event.note ? event.note : "")}</textarea></div>`
       : "";
     return `
-      <div class="field"><span>Data (tekst)</span><input id="${prefix}_text" value="${esc(date.text || "")}"></div>
-      <div class="field"><span>Rok</span><input id="${prefix}_year" type="number" min="1" max="2200" value="${esc(date.year == null ? "" : date.year)}"></div>
-      <div class="field"><span>Kwalifikator</span><select id="${prefix}_qual">${selectOptions(DATE_QUALIFIERS, DATEQ_PL, date.qualifier || "unknown")}</select></div>
-      <div class="field"><span>Miejsce</span><input id="${prefix}_place" value="${esc(event && event.place ? event.place : "")}"></div>${noteField}`;
+      <div class="field"><label for="${prefix}_text">Data (tekst)</label><input id="${prefix}_text" value="${esc(date.text || "")}"></div>
+      <div class="field"><label for="${prefix}_year">Rok</label><input id="${prefix}_year" type="number" min="1" max="2200" value="${esc(date.year == null ? "" : date.year)}"></div>
+      <div class="field"><label for="${prefix}_qual">Kwalifikator</label><select id="${prefix}_qual">${selectOptions(DATE_QUALIFIERS, DATEQ_PL, date.qualifier || "unknown")}</select></div>
+      <div class="field"><label for="${prefix}_place">Miejsce</label><input id="${prefix}_place" value="${esc(event && event.place ? event.place : "")}"></div>${noteField}`;
   }
 
   function readEvent(prefix, oldEvent) {
@@ -1868,6 +1868,15 @@
     dialog.classList.toggle("wide", wide);
     dialog.setAttribute("aria-modal", "true");
     dialog.innerHTML = html;
+    const heading = dialog.querySelector("h2");
+    if (heading) {
+      heading.id = "editorDialogTitle";
+      dialog.setAttribute("aria-labelledby", "editorDialogTitle");
+      dialog.removeAttribute("aria-label");
+    } else {
+      dialog.removeAttribute("aria-labelledby");
+      dialog.setAttribute("aria-label", "Edytor");
+    }
     dialog.showModal();
     dialog.querySelectorAll("[data-dialog-cancel]").forEach((button) => {
       button.addEventListener("click", closeEditor);
@@ -1900,18 +1909,18 @@
     };
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Nazwa wyświetlana</span><input id="pe_name" value="${esc(person.displayName || "")}"></div>
-        <div class="field"><span>Inne nazwiska (przecinkami)</span><input id="pe_alt" value="${esc((person.altNames || []).join(", "))}"></div>
-        <div class="field"><span>Płeć</span><select id="pe_sex">${selectOptions(Object.keys(SEX_PL), SEX_PL, person.sex || "U")}</select></div>
-        <div class="field"><span>Pewność</span><select id="pe_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, person.confidence || "unknown")}</select></div>
+        <div class="field full"><label for="pe_name">Nazwa wyświetlana</label><input id="pe_name" value="${esc(person.displayName || "")}"></div>
+        <div class="field"><label for="pe_alt">Inne nazwiska (przecinkami)</label><input id="pe_alt" value="${esc((person.altNames || []).join(", "))}"></div>
+        <div class="field"><label for="pe_sex">Płeć</label><select id="pe_sex">${selectOptions(Object.keys(SEX_PL), SEX_PL, person.sex || "U")}</select></div>
+        <div class="field"><label for="pe_conf">Pewność</label><select id="pe_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, person.confidence || "unknown")}</select></div>
         <div class="form-section">Urodzenie</div>
         ${eventInputs("pe_birth", person.birth, true)}
         <div class="form-section">Śmierć</div>
         ${eventInputs("pe_death", person.death, true)}
         <div class="form-section">Pochówek</div>
         ${eventInputs("pe_burial", person.burial, true)}
-        <div class="field full"><span>Zawody (przecinkami)</span><input id="pe_occ" value="${esc((person.occupations || []).join(", "))}"></div>
-        <div class="field full"><span>Notatki</span><textarea id="pe_notes" rows="5">${esc(person.notes || "")}</textarea></div>
+        <div class="field full"><label for="pe_occ">Zawody (przecinkami)</label><input id="pe_occ" value="${esc((person.occupations || []).join(", "))}"></div>
+        <div class="field full"><label for="pe_notes">Notatki</label><textarea id="pe_notes" rows="5">${esc(person.notes || "")}</textarea></div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(person.sources || [])}</div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj osobę" : "Nowa osoba", body, "Zapisz osobę"));
@@ -1970,12 +1979,12 @@
     const body = `
       <p class="field-note">Osoba: ${esc(person.displayName || "NN")}</p>
       <div class="form-grid">
-        <div class="field"><span>Typ wydarzenia</span><select id="ee_type">${selectOptions(Object.keys(EVENT_PL), EVENT_PL, event.type || "other")}</select></div>
-        <div class="field"><span>Pewność</span><select id="ee_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, event.confidence || "unknown")}</select></div>
+        <div class="field"><label for="ee_type">Typ wydarzenia</label><select id="ee_type">${selectOptions(Object.keys(EVENT_PL), EVENT_PL, event.type || "other")}</select></div>
+        <div class="field"><label for="ee_conf">Pewność</label><select id="ee_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, event.confidence || "unknown")}</select></div>
         <div class="form-section">Data i miejsce</div>
         ${eventInputs("ee", event)}
-        <div class="field full"><span>Tytuł</span><input id="ee_title" value="${esc(event.title || "")}"></div>
-        <div class="field full"><span>Opis</span><textarea id="ee_description" rows="4">${esc(event.description || "")}</textarea></div>
+        <div class="field full"><label for="ee_title">Tytuł</label><input id="ee_title" value="${esc(event.title || "")}"></div>
+        <div class="field full"><label for="ee_description">Opis</label><textarea id="ee_description" rows="4">${esc(event.description || "")}</textarea></div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(event.sources || [])}</div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj wydarzenie" : "Nowe wydarzenie", body, "Zapisz wydarzenie"));
@@ -2022,14 +2031,14 @@
     };
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Tytuł</span><input id="se_title" value="${esc(source.title || "")}"></div>
-        <div class="field"><span>Autor</span><input id="se_author" value="${esc(source.author || "")}"></div>
-        <div class="field"><span>Publikacja</span><input id="se_publication" value="${esc(source.publication || "")}"></div>
-        <div class="field"><span>Data</span><input id="se_date" value="${esc(source.date || "")}"></div>
-        <div class="field"><span>Dostęp</span><input id="se_accessed" value="${esc(source.accessed || "")}"></div>
-        <div class="field full"><span>URL</span><input id="se_url" value="${esc(source.url || "")}"></div>
-        <div class="field full"><span>Cytowanie</span><textarea id="se_citation" rows="3">${esc(source.citation || "")}</textarea></div>
-        <div class="field full"><span>Notatki</span><textarea id="se_notes" rows="3">${esc(source.notes || "")}</textarea></div>
+        <div class="field full"><label for="se_title">Tytuł</label><input id="se_title" value="${esc(source.title || "")}"></div>
+        <div class="field"><label for="se_author">Autor</label><input id="se_author" value="${esc(source.author || "")}"></div>
+        <div class="field"><label for="se_publication">Publikacja</label><input id="se_publication" value="${esc(source.publication || "")}"></div>
+        <div class="field"><label for="se_date">Data</label><input id="se_date" value="${esc(source.date || "")}"></div>
+        <div class="field"><label for="se_accessed">Dostęp</label><input id="se_accessed" value="${esc(source.accessed || "")}"></div>
+        <div class="field full"><label for="se_url">URL</label><input id="se_url" value="${esc(source.url || "")}"></div>
+        <div class="field full"><label for="se_citation">Cytowanie</label><textarea id="se_citation" rows="3">${esc(source.citation || "")}</textarea></div>
+        <div class="field full"><label for="se_notes">Notatki</label><textarea id="se_notes" rows="3">${esc(source.notes || "")}</textarea></div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj źródło" : "Nowe źródło", body, "Zapisz źródło"));
     $("dialogSave").addEventListener("click", () => {
@@ -2093,16 +2102,16 @@
     ).join("");
     const body = `
       <div class="form-grid">
-        <div class="field"><span>Typ relacji</span><select id="re_type">
+        <div class="field"><label for="re_type">Typ relacji</label><select id="re_type">
           <option value="parent"${defaultType === "parent" ? " selected" : ""}>inna osoba jest rodzicem wybranej</option>
           <option value="child"${defaultType === "child" ? " selected" : ""}>inna osoba jest dzieckiem wybranej</option>
           <option value="spouse"${defaultType === "spouse" ? " selected" : ""}>małżonek / partner</option>
         </select></div>
-        <div class="field"><span>Inna osoba</span><select id="re_other">${otherOptions}</select></div>
-        <div class="field" id="re_qualifier_field"><span>Kwalifikator (rodzic/dziecko)</span><select id="re_qualifier">${selectOptions(Object.keys(PARENT_PL), PARENT_PL, existing && existing.qualifier ? existing.qualifier : "unknown")}</select></div>
-        <div class="field hidden" id="re_status_field"><span>Status (małżonek)</span><select id="re_status">${selectOptions(Object.keys(SPOUSE_PL), SPOUSE_PL, existing && existing.status ? existing.status : "unknown")}</select></div>
-        <div class="field"><span>Pewność</span><select id="re_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, existing && existing.confidence ? existing.confidence : "unknown")}</select></div>
-        <div class="field full"><span>Notatki</span><textarea id="re_notes" rows="3">${esc(existing && existing.notes ? existing.notes : "")}</textarea></div>
+        <div class="field"><label for="re_other">Inna osoba</label><select id="re_other">${otherOptions}</select></div>
+        <div class="field" id="re_qualifier_field"><label for="re_qualifier">Kwalifikator (rodzic/dziecko)</label><select id="re_qualifier">${selectOptions(Object.keys(PARENT_PL), PARENT_PL, existing && existing.qualifier ? existing.qualifier : "unknown")}</select></div>
+        <div class="field hidden" id="re_status_field"><label for="re_status">Status (małżonek)</label><select id="re_status">${selectOptions(Object.keys(SPOUSE_PL), SPOUSE_PL, existing && existing.status ? existing.status : "unknown")}</select></div>
+        <div class="field"><label for="re_conf">Pewność</label><select id="re_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, existing && existing.confidence ? existing.confidence : "unknown")}</select></div>
+        <div class="field full"><label for="re_notes">Notatki</label><textarea id="re_notes" rows="3">${esc(existing && existing.notes ? existing.notes : "")}</textarea></div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(existing && existing.sources ? existing.sources : [])}</div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj relację" : "Nowa relacja", body, existing ? "Zapisz relację" : "Dodaj relację"));
@@ -2178,16 +2187,16 @@
       : (prefill && typeof prefill.content === "string" ? prefill.content : "");
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Tytuł</span><input id="de_title" value="${esc(dossier.title || "")}"></div>
-        <div class="field"><span>Typ dokumentu</span><select id="de_kind">${selectOptions(Object.keys(KIND_PL), KIND_PL, dossier.kind || "other")}</select></div>
-        <div class="field"><span>Pewność</span><select id="de_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, dossier.confidence || "unknown")}</select></div>
-        <div class="field"><span>Prywatność</span><select id="de_privacy">${selectOptions(Object.keys(PRIVACY_PL), PRIVACY_PL, dossier.privacy || "private")}</select></div>
-        <div class="field"><span>Tagi (przecinkami)</span><input id="de_tags" value="${esc((dossier.tags || []).join(", "))}"></div>
+        <div class="field full"><label for="de_title">Tytuł</label><input id="de_title" value="${esc(dossier.title || "")}"></div>
+        <div class="field"><label for="de_kind">Typ dokumentu</label><select id="de_kind">${selectOptions(Object.keys(KIND_PL), KIND_PL, dossier.kind || "other")}</select></div>
+        <div class="field"><label for="de_conf">Pewność</label><select id="de_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, dossier.confidence || "unknown")}</select></div>
+        <div class="field"><label for="de_privacy">Prywatność</label><select id="de_privacy">${selectOptions(Object.keys(PRIVACY_PL), PRIVACY_PL, dossier.privacy || "private")}</select></div>
+        <div class="field"><label for="de_tags">Tagi (przecinkami)</label><input id="de_tags" value="${esc((dossier.tags || []).join(", "))}"></div>
         <div class="field full"><span>Osoby</span>${subjectCheckboxes(dossier.subjectIds || [])}</div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(dossier.sources || [])}</div>
       </div>
       <div class="doc-editor-grid">
-        <div class="field"><span>Treść Markdown</span><textarea id="de_content" class="code" spellcheck="false">${esc(content)}</textarea></div>
+        <div class="field"><label for="de_content">Treść Markdown</label><textarea id="de_content" class="code" spellcheck="false">${esc(content)}</textarea></div>
         <div class="doc-editor-preview"><h3>Podgląd</h3><div id="de_preview" class="markdown"></div></div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj dokument" : (prefill ? "Importuj dokument" : "Nowy dokument"), body, "Zapisz dokument", true), true);
@@ -2372,7 +2381,7 @@
   function openExportDialog() {
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Maksymalna widoczność</span>
+        <div class="field full"><label for="ex_privacy">Maksymalna widoczność</label>
           <select id="ex_privacy">
             <option value="public">public — tylko dokumenty i media publiczne</option>
             <option value="family">family — publiczne + rodzinne</option>
