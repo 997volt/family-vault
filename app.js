@@ -75,6 +75,7 @@
     dirty: false,
   };
   let toastTimer = null;
+  let searchTimer = null;
   let saving = false;
 
   init();
@@ -96,10 +97,18 @@
     $("btnStartFolder").addEventListener("click", openFolderPicker);
     $("btnNewVault").addEventListener("click", createNewVault);
     $("btnSave").addEventListener("click", saveVault);
+    $("btnExportZip").addEventListener("click", openExportDialog);
     $("btnUndo").addEventListener("click", undoVault);
     $("btnRedo").addEventListener("click", redoVault);
     document.addEventListener("keydown", (event) => {
       if (!state.vault) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (state.tab !== "search") setTab("search");
+        const search = $("fullSearch");
+        if (search) search.focus();
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
       if ($("editorDialog").open) return;
       const target = event.target;
@@ -137,6 +146,22 @@
     document.querySelectorAll(".tab").forEach((tab) => {
       tab.addEventListener("click", () => setTab(tab.dataset.tab));
     });
+    document.querySelector(".tabs").addEventListener("keydown", (event) => {
+      if (!state.vault) return;
+      const tabs = Array.from(document.querySelectorAll(".tab"));
+      const current = tabs.findIndex((tab) => tab.dataset.tab === state.tab);
+      if (current < 0) return;
+      let next = null;
+      if (event.key === "ArrowRight") next = (current + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") next = (current - 1 + tabs.length) % tabs.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = tabs.length - 1;
+      if (next === null) return;
+      event.preventDefault();
+      const target = tabs[next];
+      setTab(target.dataset.tab);
+      target.focus();
+    });
     $("workspace").addEventListener("click", handleWorkspaceClick);
     $("workspace").addEventListener("input", handleWorkspaceInput);
     const dialog = $("editorDialog");
@@ -173,6 +198,7 @@
     $("workspace").classList.toggle("hidden", !hasVault);
     $("btnClose").classList.toggle("hidden", !hasVault);
     $("btnSave").classList.toggle("hidden", !hasVault);
+    $("btnExportZip").classList.toggle("hidden", !hasVault);
     $("btnUndo").classList.toggle("hidden", !hasVault);
     $("btnRedo").classList.toggle("hidden", !hasVault);
     $("btnUndo").disabled = !hasVault || state.undoStack.length <= 1;
@@ -290,12 +316,14 @@
     for (const [path, entry] of await readMediaFiles(handle)) {
       files.set(path, entry);
     }
+    const backups = await readBackupEntries(handle);
     await loadVaultData({
       indexText,
       files,
       name: handle.name || "vault",
       sourceLabel: "Katalog",
       handle,
+      backups,
     });
   }
 
@@ -370,7 +398,7 @@
     return String(path || "").replace(/\\/g, "/").replace(/^\.\//, "");
   }
 
-  async function loadVaultData({ indexText, files, name, sourceLabel, handle }) {
+  async function loadVaultData({ indexText, files, name, sourceLabel, handle, backups = [] }) {
     let raw;
     try {
       raw = JSON.parse(indexText);
@@ -409,6 +437,7 @@
       name: name || "vault",
       sourceLabel: sourceLabel || "Vault",
       handle: handle || null,
+      backups,
       baseIndex: clone(index),
       baseFiles: new Map([...files].map(([path, entry]) => [path, entry.text])),
       baseHashes: new Map(hashes),
@@ -540,8 +569,12 @@
   function handleWorkspaceInput(event) {
     if (!state.vault || !event.target || event.target.id !== "fullSearch") return;
     state.searchQuery = event.target.value;
-    const results = $("searchResults");
-    if (results) results.innerHTML = renderSearchResults(state.searchQuery);
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => {
+      if (!state.vault) return;
+      const results = $("searchResults");
+      if (results) results.innerHTML = renderSearchResults(state.searchQuery);
+    }, 100);
   }
 
   function markdownTitle(text) {
@@ -849,12 +882,95 @@
     return `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} pytań</span>${newButton}</div><div class="research-list">${cards}</div></div>`;
   }
 
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function renderHistoryView() {
+    if (!state.vault.handle) {
+      return `<div class="panel"><div class="panel-head"><h2>Historia</h2></div><div class="empty">Historia kopii jest dostępna po otwarciu vaulta jako katalog (File System Access API).<br>W trybie ZIP kopie pozostają na dysku, ale nie są częścią paczki ZIP.</div></div>`;
+    }
+    const entries = state.vault.backups || [];
+    if (!entries.length) {
+      return `<div class="panel"><div class="panel-head"><h2>Historia</h2></div><div class="empty"><strong>Brak kopii zapasowych</strong>Kopie pojawią się tutaj po pierwszym zapisie.</div></div>`;
+    }
+    const labels = { index: "indeks", dossiers: "dokument", media: "media" };
+    const rows = entries.map((entry) => `<article class="history-item">
+      <div class="history-main">
+        <strong>${esc(labels[entry.kind] || entry.kind)}</strong>
+        <code>${esc(entry.path)}</code>
+        <div class="doc-meta">${formatBytes(entry.size)} · ${esc(new Date(entry.lastModified).toLocaleString("pl-PL"))}</div>
+      </div>
+      <button type="button" class="small" data-action="restore-history" data-history-path="${esc(entry.path)}">Przywróć</button>
+    </article>`).join("");
+    return `<div class="panel"><div class="panel-head"><h2>Historia</h2><span class="muted">${entries.length} kopii</span></div>
+      <p class="field-note">Przywrócenie działa na pamięci sesji; zapiszesz je przyciskiem Zapisz. Indeks przywraca metadane, a treści plików pozostają bez zmian. Bieżąca wersja trafi do kopii przy następnym zapisie.</p>
+      <div class="history-list">${rows}</div></div>`;
+  }
+
+  async function restoreHistory(path) {
+    if (!state.vault) return;
+    const entry = (state.vault.backups || []).find((item) => item.path === path);
+    if (!entry) return;
+    if (!window.confirm(`Przywrócić kopię ${entry.path}?`)) return;
+    try {
+      const file = await entry.handle.getFile();
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (entry.kind === "index") {
+        const restored = Core.normalizeIndex(JSON.parse(Core.decodeUtf8(bytes)));
+        restored.revision = state.vault.index.revision;
+        const report = Core.validateIndex(restored, fileTexts(), state.vault.hashes);
+        if (!report.ok) {
+          throw new Error("kopia indeksu nie pasuje do obecnych plików: " + (report.errors[0] || "błąd"));
+        }
+        state.vault.index = restored;
+        state.vault.maps = buildMaps(restored);
+        ensureSelectionValid();
+        afterEdit();
+        toast("Przywrócono metadane indeksu z kopii.");
+        return;
+      }
+      if (entry.kind === "dossiers") {
+        const dossierId = entry.name.split(".")[0];
+        const dossier = (state.vault.index.dossiers || []).find((item) => item.id === dossierId);
+        if (!dossier) throw new Error("nie znaleziono dokumentu dla tej kopii");
+        const text = Core.decodeUtf8(bytes);
+        const hash = await Core.sha256Hex(bytes);
+        state.vault.files.set(dossier.file, { text, bytes });
+        state.vault.hashes.set(dossier.file, hash);
+        dossier.contentHash = hash;
+        dossier.sizeBytes = bytes.length;
+        dossier.updatedAt = new Date().toISOString();
+        afterEdit();
+        toast("Przywrócono treść dokumentu z kopii.");
+        return;
+      }
+      if (entry.kind === "media") {
+        const mediaId = entry.name.split(".")[0];
+        const media = (state.vault.index.media || []).find((item) => item.id === mediaId);
+        if (!media) throw new Error("nie znaleziono media dla tej kopii");
+        const hash = await Core.sha256Hex(bytes);
+        state.vault.files.set(media.file, { text: "", bytes });
+        state.vault.hashes.set(media.file, hash);
+        media.contentHash = hash;
+        media.sizeBytes = bytes.length;
+        media.updatedAt = new Date().toISOString();
+        afterEdit();
+        toast("Przywrócono plik media z kopii.");
+      }
+    } catch (error) {
+      window.alert("Nie udało się przywrócić kopii: " + error.message);
+    }
+  }
+
   function renderMediaSection(dossierId) {
     const mediaItems = (state.vault.index.media || []).filter((item) => item.dossierId === dossierId);
     const rows = mediaItems.map((media) => {
       const url = mediaUrl(media);
       const preview = media.kind === "image" && url
-        ? `<img class="media-thumb" src="${esc(url)}" alt="">`
+        ? `<img class="media-thumb" src="${esc(url)}" alt="" loading="lazy" decoding="async">`
         : "";
       const link = url
         ? `<a class="media-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Podgląd</a>`
@@ -951,6 +1067,9 @@
       case "delete-research":
         if (dataset.researchId) deleteResearch(dataset.researchId);
         break;
+      case "restore-history":
+        if (dataset.historyPath) restoreHistory(dataset.historyPath);
+        break;
       case "new-source":
         openSourceEditor(null);
         break;
@@ -980,6 +1099,40 @@
     pushHistorySnapshot();
     state.dirty = true;
     render();
+  }
+
+  async function readBackupEntries(handle) {
+    let backups;
+    try {
+      backups = await handle.getDirectoryHandle("backups");
+    } catch (error) {
+      if (error.name !== "NotFoundError") console.warn("Nie udało się odczytać katalogu backups", error);
+      return [];
+    }
+    const entries = [];
+    async function addEntry(fileHandle, path, kind) {
+      const file = await fileHandle.getFile();
+      entries.push({
+        path,
+        name: fileHandle.name,
+        kind,
+        size: file.size,
+        lastModified: file.lastModified,
+        handle: fileHandle,
+      });
+    }
+    for await (const entry of backups.values()) {
+      if (entry.kind === "file") {
+        await addEntry(entry, `backups/${entry.name}`, "index");
+      } else if (entry.kind === "directory" && (entry.name === "dossiers" || entry.name === "media")) {
+        for await (const child of entry.values()) {
+          if (child.kind === "file") {
+            await addEntry(child, `backups/${entry.name}/${child.name}`, entry.name);
+          }
+        }
+      }
+    }
+    return entries.sort((a, b) => b.lastModified - a.lastModified);
   }
 
   function snapshotVaultState() {
@@ -1680,6 +1833,131 @@
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  const PRIVACY_EXPORT_ORDER = { public: 0, family: 1, private: 2 };
+
+  function buildFilteredExport(privacy, redactions) {
+    const source = clone(state.vault.index);
+    const limit = PRIVACY_EXPORT_ORDER[privacy] ?? 2;
+    const omittedDossiers = [];
+    const keptDossiers = [];
+    for (const dossier of source.dossiers || []) {
+      if ((PRIVACY_EXPORT_ORDER[dossier.privacy] ?? 2) > limit) omittedDossiers.push(dossier.id);
+      else keptDossiers.push(dossier);
+    }
+    const keptDossierIds = new Set(keptDossiers.map((dossier) => dossier.id));
+    const omittedMedia = [];
+    const keptMedia = [];
+    for (const media of source.media || []) {
+      if ((PRIVACY_EXPORT_ORDER[media.privacy] ?? 2) > limit) {
+        omittedMedia.push(media.id);
+      } else if (media.dossierId && !keptDossierIds.has(media.dossierId)) {
+        omittedMedia.push(media.id);
+      } else {
+        keptMedia.push(media);
+      }
+    }
+    const omittedDossierSet = new Set(omittedDossiers);
+    source.dossiers = keptDossiers;
+    source.media = keptMedia;
+    for (const research of source.research || []) {
+      research.dossierIds = (research.dossierIds || []).filter((id) => !omittedDossierSet.has(id));
+    }
+    if (redactions.has("notes")) {
+      for (const collection of ["people", "relationships", "sources", "research"]) {
+        for (const item of source[collection] || []) item.notes = "";
+      }
+    }
+    if (redactions.has("urls")) {
+      for (const item of source.sources || []) item.url = "";
+    }
+    if (redactions.has("citations")) {
+      for (const item of source.sources || []) item.citation = "";
+    }
+    if (redactions.has("descriptions")) {
+      for (const item of source.events || []) item.description = "";
+      for (const item of source.media || []) item.description = "";
+    }
+    const texts = new Map();
+    const hashes = new Map();
+    for (const dossier of keptDossiers) {
+      const entry = state.vault.files.get(dossier.file);
+      if (!entry) throw new Error("Brak treści dokumentu " + dossier.file);
+      texts.set(dossier.file, entry.text);
+      hashes.set(dossier.file, state.vault.hashes.get(dossier.file));
+    }
+    for (const media of keptMedia) {
+      const entry = state.vault.files.get(media.file);
+      if (!entry) throw new Error("Brak pliku media " + media.file);
+      texts.set(media.file, "");
+      hashes.set(media.file, state.vault.hashes.get(media.file));
+    }
+    const report = Core.validateIndex(source, texts, hashes);
+    if (!report.ok) throw new Error("Wybrany eksport nie przechodzi walidacji: " + (report.errors[0] || "błąd"));
+    const entries = new Map();
+    entries.set("family-vault.json", new TextEncoder().encode(JSON.stringify(source, null, 2) + "\n"));
+    for (const dossier of keptDossiers) {
+      entries.set(dossier.file, state.vault.files.get(dossier.file).bytes);
+    }
+    for (const media of keptMedia) {
+      entries.set(media.file, state.vault.files.get(media.file).bytes);
+    }
+    return {
+      index: source,
+      entries,
+      omitted: { dossiers: omittedDossiers, media: omittedMedia },
+      redacted: [...redactions].sort(),
+      report,
+    };
+  }
+
+  async function exportFilteredZip(privacy, redactions) {
+    try {
+      const result = buildFilteredExport(privacy, redactions);
+      const archive = Core.writeZip(result.entries);
+      downloadBytes(archive, `family-vault-${privacy}.zip`);
+      const details = [];
+      if (result.omitted.dossiers.length) details.push(`Pominięto dokumenty: ${result.omitted.dossiers.join(", ")}`);
+      if (result.omitted.media.length) details.push(`Pominięto media: ${result.omitted.media.join(", ")}`);
+      if (result.redacted.length) details.push(`Wyczyszczone pola: ${result.redacted.join(", ")}`);
+      if (details.length) {
+        showReportDialog("Raport eksportu", `<p>Wybrano poziom: <strong>${esc(privacy)}</strong>.</p><ul>${details.map((item) => `<li>${esc(item)}</li>`).join("")}</ul><p class="field-note">Treść plików Markdown nie jest częściowo redagowana.</p>`);
+      } else {
+        toast("Pobrano ZIP.");
+      }
+    } catch (error) {
+      window.alert("Nie udało się wyeksportować ZIP-a: " + error.message);
+    }
+  }
+
+  function openExportDialog() {
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><span>Maksymalna widoczność</span>
+          <select id="ex_privacy">
+            <option value="public">public — tylko dokumenty i media publiczne</option>
+            <option value="family">family — publiczne + rodzinne</option>
+            <option value="private" selected>private — wszystkie dane</option>
+          </select>
+        </div>
+        <div class="field full"><span>Redaguj pola indeksu (treść dokumentów pozostaje bez zmian)</span>
+          <div class="check-grid">
+            <label><input type="checkbox" name="redact" value="notes">notatki</label>
+            <label><input type="checkbox" name="redact" value="urls">URL-e źródeł</label>
+            <label><input type="checkbox" name="redact" value="citations">cytowania</label>
+            <label><input type="checkbox" name="redact" value="descriptions">opisy wydarzeń i mediów</label>
+          </div>
+        </div>
+      </div>
+      <p class="field-note">Eksport obejmuje indeks, wskazane pliki dossiers/ i media/. Backupy i audyt nie są pakowane.</p>`;
+    openEditor(formShell("Eksport ZIP", body, "Eksportuj ZIP"));
+    $("dialogSave").addEventListener("click", () => {
+      const privacy = textValue("ex_privacy");
+      const redactions = new Set(checkedValues("redact"));
+      closeEditor();
+      exportFilteredZip(privacy, redactions);
+    });
+  }
+
   async function writeFileToDirectory(directory, name, data) {
     const fileHandle = await directory.getFileHandle(name, { create: true });
     const writable = await fileHandle.createWritable();
@@ -1957,6 +2235,11 @@
     state.vault.deletedFiles.clear();
     state.dirty = false;
     resetHistory();
+    try {
+      state.vault.backups = await readBackupEntries(root);
+    } catch (error) {
+      console.warn("Nie udało się odświeżyć listy kopii", error);
+    }
     render();
     toast("Zapisano vault.");
   }
@@ -2068,6 +2351,7 @@
       const active = tab.dataset.tab === state.tab;
       tab.classList.toggle("active", active);
       tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
     });
     $("treeControls").classList.toggle("hidden", state.tab !== "tree");
     $("docControls").classList.toggle(
@@ -2119,6 +2403,8 @@
       $("mainView").innerHTML = renderSourcesView();
     } else if (state.tab === "research") {
       $("mainView").innerHTML = renderResearchView();
+    } else if (state.tab === "history") {
+      $("mainView").innerHTML = renderHistoryView();
     } else if (state.tab === "search") {
       $("mainView").innerHTML = renderSearchView();
     } else {
@@ -2371,6 +2657,8 @@
     if (state.tab === "tree") message = "Kliknij kartę osoby na drzewie lub wybierz osobę z listy.";
     else if (state.tab === "documents") message = "Wybierz dokument z listy.";
     else if (state.tab === "sources") message = "Wybierz źródło z listy.";
+    else if (state.tab === "research") message = "Pytania badawcze są widoczne w głównym panelu.";
+    else if (state.tab === "history") message = "Kopie zapasowe i ich przywracanie są w głównym panelu.";
     else message = "Raport walidacji jest widoczny w głównym panelu.";
     section.innerHTML = `<div class="empty">${esc(message)}</div>`;
   }
