@@ -1,6 +1,6 @@
 # Testy i kryteria akceptacji
 
-## Stan Phase 1–6
+## Stan Phase 1–7
 
 Testy używają wyłącznie danych syntetycznych:
 
@@ -11,7 +11,7 @@ node --test app/tests/core.test.js
 
 Zakres:
 
-- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt), import Markdown, media, badania, ZIP i indeks,
+- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt), import Markdown, media, badania, CSV/GEDCOM, filtry prywatności, profile i ZIP/indeks,
 - JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie pełnotekstowe, media, badania, parser i writer ZIP,
 - testy assetów: CSP, brak sieci, brak `localStorage`/`IndexedDB`/`fetch`, zgodność ID DOM.
 
@@ -177,7 +177,8 @@ Przed każdym commitem:
 - Odmowa dostępu do katalogu.
 - Odświeżenie strony przy niezapisanych zmianach.
 - CLI/MCP: domyślny read-only, zapis po `--allow-write`, `expectedRevision`, audyt.
-- UI: wyszukiwanie pełnotekstowe, import pojedynczego/wielu Markdownów, media, badania, nowy vault, usuwanie dokumentów, undo/redo.
+- UI: wyszukiwanie pełnotekstowe, import pojedynczego/wielu Markdownów, media, badania, nowy vault, usuwanie dokumentów, undo/redo, historia kopii, eksport z filtrem prywatności, klawiatura zakładek
+- CLI/MCP: profile `reader/editor/admin`, `--hide-private`, `import-csv`, `import-gedcom`, eksport z `--privacy`/`--redact`.
 - ZIP: round-trip oraz odmowa nadpisania niepustego katalogu.
 
 ## 9. Wydajność

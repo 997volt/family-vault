@@ -9,7 +9,8 @@
 - **Faza 4 — MCP i CLI dla agentów:** zakończona. Odczyt i zapis, domyślnie read-only, zapis za `--allow-write`, opcjonalny audyt.
 - **Faza 5 — import, eksport, wyszukiwanie:** zakończona. Import Markdown, ZIP i indeks, wyszukiwanie pełnotekstowe.
 - **Faza 6 — dopracowanie i rozszerzenia:** zakończona dla wybranego zakresu. Usuwanie dokumentów, nowy vault, media, badania, undo/redo.
-- **Kolejne opcjonalne:** profile uprawnień, filtr prywatności eksportu, wydajność dużych vaultów.
+- **Faza 7 — prywatność, historia i import strukturalny:** zakończona. Filtry eksportu, profile, `--hide-private`, historia kopii, dostępność i CSV/GEDCOM.
+- **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów, import struktur z UI, szyfrowanie (odroczone).
 
 ## Faza 1 — fundament danych (zakończona)
 
@@ -141,3 +142,8 @@ Pozostałe kandydatury (poza wybranym zakresem Fazy 6):
 - MCP nie może wyprzedzić walidacji i granic dostępu.
 - Każda faza kończy się testami prywatności.
 - Żadna faza nie dodaje danych użytkownika do repozytorium.
+
+
+## Faza 7 — prywatność, historia i import strukturalny (zakończona)
+
+> Zrealizowane: filtr eksportu według `privacy` i redakcja pól, profile `reader/editor/admin`, `--hide-private`, historia kopii w UI, skróty klawiaturowe/debounce/lazy media oraz import CSV i podstawowy GEDCOM przez CLI/MCP.

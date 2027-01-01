@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 6:** UI i CLI/MCP obsługują edycję, import, media, badania i historię zmian. CLI/MCP działają domyślnie read-only, a zapis wymaga `--allow-write`. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
+> **Stan Phase 7:** UI i CLI/MCP obsługują edycję, import, media, badania, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
 
 ## 1. Model prywatności
 
@@ -142,3 +142,13 @@ Konsekwencje:
 - kontrola dostępu do mediów.
 
 Te elementy nie są częścią pierwszej implementacji i wymagają osobnych decyzji.
+
+
+## Filtrowanie eksportu i agentów
+
+- `export-zip --privacy public|family|private` ogranicza eksport dokumentów i mediów; media przypięte do pominiętego dokumentu są pomijane.
+- `--redact notes,urls,citations,descriptions` czyści wybrane pola indeksu. Treść plików Markdown nie jest częściowo redagowana.
+- UI **Eksport ZIP** robi to samo w pamięci i pokazuje raport pominięć.
+- Profile agentów (`reader`, `editor`, `admin`) ograniczają operacje zapisu; `editor` nie ma dostępu do mediów, usuwania, indeksu ani ZIP.
+- `--hide-private` ukrywa prywatne dokumenty/media i blokuje ich zapis. To filtr aplikacji, nie szyfrowanie; użytkownik z dostępem do plików nadal widzi dane na dysku.
+- Historia kopii jest sesyjna w UI (do 25 stanów), a trwałe kopie leżą w `backups/`; przywracanie z UI zapisuje się dopiero przez **Zapisz**.

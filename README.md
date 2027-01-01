@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–6 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research questions and undo history.**
+**Status: Phases 1–7 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research questions, undo history, privacy-filtered export, agent profiles and CSV/GEDCOM import.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -83,16 +83,25 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - cofanie/ponawianie zmian w sesji (do 25 stanów) + trwałe kopie zapasowe,
 - kaskadowe porządkowanie referencji mediów i badań przy usuwaniu.
 
+### Faza 7 — prywatność, historia i import strukturalny (zakończona)
+
+- filtr eksportu ZIP według `privacy` (public/family/private) z raportem pominięć i redakcją pól,
+- profile agentów: `reader`, `editor`, `admin` + `--hide-private`,
+- trwała historia kopii w UI (indeks, dokumenty, media) z przywracaniem,
+- szybsze wyszukiwanie (debounce), obsługa klawiatury zakładek, `Ctrl+K`, leniwe media i `prefers-reduced-motion`,
+- import CSV osób, relacji i źródeł oraz podstawowy import GEDCOM (osoby + relacje rodzinne).
+
 ### Jeszcze nie ma
 
-- profili uprawnień agentów i filtrowania eksportu według `privacy`,
-- testów wydajnościowych dużych vaultów,
-- szyfrowania w aplikacji (decyzja: na tym etapie brak).
+- importu CSV/GEDCOM z UI (dostępny przez CLI/MCP),
+- pełnej historii kopii w trybie ZIP (backupy nie są częścią ZIP-a),
+- szyfrowania w aplikacji (decyzja: na tym etapie brak),
+- testów wydajnościowych naprawdę dużych vaultów.
 
 ## Co jest w repozytorium
 
 - `app/` — lokalny edytor: `index.html`, `styles.css`, `core.js`, `app.js`, testy Node.
-- `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, media, badania, archiwum ZIP, migracja, CLI, MCP, audyt.
+- `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, media, badania, import CSV/GEDCOM, archiwum ZIP, migracja, CLI, MCP, audyt.
 - `family_vault_mcp.py` — samodzielny punkt wejścia MCP.
 - `tests/` — testy Python i testy UI z danymi syntetycznymi.
 - `docs/` — plan: wizja, architektura, model danych, UI, AI, prywatność, migracja, roadmap, ADR-y.
@@ -106,7 +115,7 @@ Nie ma tu:
 
 ## Szybki start
 
-### UI (Faza 6)
+### UI (Faza 7)
 
 Otwórz `app/index.html` w Chrome/Edge albo skorzystaj z hostowanej wersji statycznej (same pliki UI, bez danych). Kod UI nie zawiera danych użytkownika; dane pozostają w wybranym katalogu vaulta.
 
@@ -116,6 +125,8 @@ Otwórz `app/index.html` w Chrome/Edge albo skorzystaj z hostowanej wersji staty
 4. Edytuj osoby, relacje, wydarzenia, źródła, dokumenty, media i badania. Zapisz jawnie przyciskiem **Zapisz**. W trybie ZIP przycisk nazywa się **Eksportuj ZIP**.
 5. Użyj **Cofnij**/**Ponów**, skrótu `Ctrl+Z`/`Ctrl+Shift+Z` dla zmian w sesji, zakładki **Szukaj** dla pełnotekstowego wyszukiwania, a w **Dokumentach** — **Importuj .md** dla pojedynczego lub wielu plików.
 6. Możesz utworzyć nowy pusty vault przyciskiem **Nowy vault** na ekranie startowym.
+7. **Eksport ZIP** pozwala wybrać widoczność (`public`/`family`/`private`) i redakcję pól indeksu.
+8. Zakładka **Historia** (dla katalogu z File System Access API) pokazuje kopie i pozwala je przywrócić; `Ctrl+K` otwiera wyszukiwanie.
 
 Przykład struktury vaulta:
 
@@ -216,7 +227,7 @@ Przykład konfiguracji klienta w trybie read-only:
 }
 ```
 
-Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write`. Narzędzia zapisu przyjmują obiekt `data`, opcjonalne `expectedRevision` i zwracają zaktualizowany obiekt oraz nową rewizję. Import Markdown, mediów (base64) i indeksu oraz badania są dostępne również przez MCP; ZIP przez CLI/UI, ponieważ MCP nie przyjmuje ścieżek plików.
+Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write` albo profilu `--profile editor|admin`. Profile: `reader` (odczyt), `editor` (create/update, import Markdown/CSV/GEDCOM i badania; bez usuwania, mediów, indeksu i ZIP), `admin` (wszystko). `--hide-private` ukrywa prywatne dokumenty/media i blokuje ich modyfikację. Narzędzia zapisu przyjmują obiekt `data`, opcjonalne `expectedRevision` i zwracają zaktualizowany obiekt oraz nową rewizję. Import Markdown, mediów (base64), CSV/GEDCOM i indeksu oraz badania są dostępne również przez MCP; ZIP przez CLI/UI, ponieważ MCP nie przyjmuje ścieżek plików.
 
 ## Dokumentacja
 
@@ -244,6 +255,7 @@ Decyzje architektoniczne:
 - [ADR 0008 — zapis agenta przez jawny `--allow-write`](docs/decisions/0008-agent-write-surface.md)
 - [ADR 0009 — import/eksport i wyszukiwanie](docs/decisions/0009-import-export-search.md)
 - [ADR 0010 — media, badania i historia zmian](docs/decisions/0010-media-research-history.md)
+- [ADR 0011 — filtry prywatności, profile agentów i import strukturalny](docs/decisions/0011-privacy-profiles-and-import.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -251,7 +263,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–6: read-only domyślnie, zapis po `--allow-write`, import/eksport, media i badania.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–7: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport, media, badania, CSV/GEDCOM.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

@@ -22,7 +22,7 @@ Testy, dokumentacja i przykłady używają wyłącznie:
 
 ## 2. Etap repozytorium
 
-Faza 1 (fundament danych), Faza 4 (CLI/MCP z zapisem) i backendy 5–6 są w `family_vault/`; Fazy 2–3 oraz UI 5–6 są w `app/`.
+Faza 1 (fundament danych), Faza 4 (CLI/MCP z zapisem) i backendy 5–7 są w `family_vault/`; Fazy 2–3 oraz UI 5–7 są w `app/`.
 
 Zasady:
 

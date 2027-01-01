@@ -1,12 +1,12 @@
 # Dostęp agentów AI — MCP i CLI
 
-> **Stan Phase 6:** CLI i MCP obsługują odczyt, zapis, import, media i badania. Domyślnie działają w trybie read-only; zapis wymaga `--allow-write`. ZIP jest eksportowany/importowany przez CLI i UI, bo MCP nie przyjmuje ścieżek plików.
+> **Stan Phase 7:** CLI i MCP obsługują odczyt, zapis, import, media, badania, profile uprawnień i ukrywanie prywatnych rekordów. Domyślnie działają w trybie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest eksportowany/importowany przez CLI i UI, bo MCP nie przyjmuje ścieżek plików.
 
 ## 1. Zasady
 
 1. **Agent to lokalny klient.** Nie ma zdalnego API, chmury ani połączeń sieciowych.
 2. **Jeden vault na uruchomienie.** Narzędzie dostaje ścieżkę katalogu vaulta; nie skanuje dysku.
-3. **Domyślnie tylko odczyt.** Zapis wymaga jawnego `--allow-write`; `--read-only` blokuje zapis.
+3. **Domyślnie tylko odczyt.** Zapis wymaga jawnego `--allow-write` albo profilu `editor`/`admin`; `--read-only` blokuje zapis.
 4. **Brak dowolnego dostępu do plików.** Narzędzia operują wyłącznie na indeksie i plikach wewnątrz vaulta.
 5. **Walidacja przed zapisem.** Każda operacja zapisu sprawdza schemat, referencje i granice ścieżek.
 6. **Konflikty są błędami.** Brak cichego nadpisywania zmian użytkownika.
@@ -47,6 +47,8 @@ Przykładowa konfiguracja klienta MCP (ścieżki są placeholderami):
 - Kody wyjścia: `0` sukces, `1` błąd.
 - `--vault <dir>` jest wymagane.
 - `--read-only` blokuje wszystkie operacje zapisu; `--allow-write` je włącza. Te dwie flagi są wzajemnie wykluczające.
+- `--profile reader|editor|admin` wybiera poziom uprawnień; `--allow-write` bez profilu oznacza `admin`.
+- `--hide-private` ukrywa dokumenty i media z `privacy: private`, blokuje ich odczyt/modyfikację oraz `export-index`.
 
 Przykłady (placeholder, uruchamiane z katalogu repozytorium):
 
@@ -70,8 +72,12 @@ python3 -m family_vault --vault /path/to/private-vault --allow-write \
   import-media --file /path/to/scan.png --data '{"dossierId":"d_example"}'
 python3 -m family_vault --vault /path/to/private-vault --allow-write \
   add-research --data '{"question":"Gdzie mieszkali?","status":"open"}'
+python3 -m family_vault --vault /path/to/private-vault --profile editor \
+  import-csv --kind people --content - < /path/to/people.csv
+python3 -m family_vault --vault /path/to/private-vault --profile editor \
+  import-gedcom --content - < /path/to/family.ged
 python3 -m family_vault --vault /path/to/private-vault --allow-write \
-  export-zip --output /path/to/vault-export.zip
+  export-zip --output /path/to/vault-export.zip --privacy public --redact notes,urls
 python3 -m family_vault --vault /path/to/new-vault --allow-write \
   import-zip --input /path/to/vault-export.zip
 ```
@@ -100,7 +106,7 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `search_all` | Wyszukiwanie osób, wydarzeń, źródeł i dokumentów. |
 | `export_index` | Zwraca surowy indeks JSON (diagnostyka/eksport). |
 
-### 3.2. Zapis (zaimplementowany w Fazach 4–6, tylko z `--allow-write`)
+### 3.2. Zapis (zaimplementowany w Fazach 4–7, tylko z profilem zapisu)
 
 | Narzędzie | Opis |
 |---|---|
@@ -113,8 +119,19 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `import_index` | Świadoma podmiana indeksu z walidacją; pliki dokumentów muszą istnieć. |
 | `import_media`, `delete_media` | Import mediów z base64 / usuwanie z kopią; pliki trafiają do `media/`. |
 | `add_research`, `update_research`, `delete_research` | CRUD pytań badawczych i hipotez. |
+| `import_csv`, `import_gedcom` | Import osób/relacji/źródeł z CSV oraz podstawowych osób i relacji z GEDCOM; CSV raportuje błędne wiersze. |
 
 Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane.
+
+### 3.3. Profile uprawnień
+
+| Profil | Odczyt | Zapis | Ograniczenia |
+|---|---|---|---|
+| `reader` | tak | nie | domyślny; tylko narzędzia odczytu |
+| `editor` | tak | create/update osób, relacji, wydarzeń, źródeł, dokumentów, badań; import Markdown/CSV/GEDCOM | bez usuwania, mediów, indeksu i ZIP |
+| `admin` | tak | wszystkie operacje | pełny zapis, w tym usuwanie, media, indeks i ZIP |
+
+`--hide-private` można łączyć z każdym profilem: ukrywa prywatne dokumenty/media w odczytach i blokuje ich modyfikację. Nie jest to szyfrowanie ani zabezpieczenie przed użytkownikiem z dostępem do plików vaulta.
 
 Eksport/import ZIP nie jest narzędziem MCP, ponieważ wymagałby przyjmowania ścieżek plików; jest dostępny w CLI (`export-zip`, `import-zip`) i w UI. Import pojedynczego Markdown i indeksu jest dostępny w MCP jako operacje na treści/obiekcie JSON.
 

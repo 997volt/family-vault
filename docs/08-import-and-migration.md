@@ -1,6 +1,6 @@
 # Import, eksport i migracja
 
-> **Stan Phase 6:** import Markdown, media, eksport/import ZIP przez CLI/UI oraz wyszukiwanie pełnotekstowe są zaimplementowane. Import CSV/GEDCOM jest poza zakresem.
+> **Stan Phase 7:** import Markdown, mediów, CSV/GEDCOM, eksport/import ZIP przez CLI/UI oraz wyszukiwanie pełnotekstowe są zaimplementowane.
 
 ## 1. Zasady
 
@@ -150,3 +150,13 @@ Nie należy obiecywać pełnej zgodności GEDCOM bez testów.
 - Nie zakładać, że ZIP jest bezpieczny — nadal walidować.
 - Nie nadpisywać istniejących dokumentów bez potwierdzenia.
 - Nie usuwać plików źródłowych użytkownika.
+
+
+## Import CSV i GEDCOM
+
+- `import-csv --kind people|relationships|sources` czyta nagłówek CSV (przecinek, średnik lub tabulator). Wiersze są walidowane pojedynczo; poprawne trafiają do jednej rewizji, błędne są raportowane z numerem linii.
+- Pola osób: `id`, `displayName`, `firstName`, `lastName`, `altNames`, `sex`, `birthDate`, `birthYear`, `birthPlace`, `deathDate`, `deathYear`, `deathPlace`, `burialDate`, `burialYear`, `burialPlace`, `occupations`, `notes`, `sources`, `confidence`. Listy rozdziela się `;` lub `|`.
+- Relacje: `id`, `type`, `parent`, `child`, `personA`, `personB`, `qualifier`, `status`, `notes`, `sources`, `confidence`.
+- Źródła: `id`, `title`, `author`, `publication`, `date`, `url`, `citation`, `accessed`, `notes`.
+- `import-gedcom` importuje podstawowe dane: `INDI` (imię/nazwisko, płeć, BIRT/DEAT/BURI, notatki) oraz `FAM` (HUSB/WIFE/CHIL). Nie importuje źródeł, multimediów ani pełnych cytowań GEDCOM.
+- Import jest dostępny przez CLI/MCP; UI nie ma jeszcze osobnego importu struktur.

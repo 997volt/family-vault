@@ -92,9 +92,13 @@ Rozstrzygnięte w Fazach 4–6:
 - audyt agentów — opcjonalny lokalny (`--audit`),
 - eksport/import ZIP — tak, z mediami (UI/CLI),
 - pytania badawcze — strukturalne (UI/CLI/MCP),
-- historia — cofanie/ponawianie w sesji i trwałe backupy na dysku.
+- historia — cofanie/ponawianie w sesji, trwałe backupy i przywracanie z UI dla katalogu,
+- prywatność eksportu — `--privacy`/`--redact` i dialog UI,
+- profile agentów — `reader`/`editor`/`admin` + `--hide-private`,
+- import CSV/GEDCOM — wdrożony przez CLI/MCP.
 
 Do potwierdzenia:
 
 - czy UI ma obsługiwać wiele korzeni drzewa od razu,
-- czy import CSV/GEDCOM wchodzi w zakres kolejnego etapu.
+- czy import struktur ma trafić także do UI,
+- czy `--hide-private` ma być twardym ACL zamiast filtrem aplikacji.
