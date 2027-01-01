@@ -86,6 +86,15 @@
     }[char]));
   }
 
+  function polishPlural(count, one, few, many) {
+    const n = Math.abs(Number(count) || 0);
+    if (n === 1) return one;
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+    return many;
+  }
+
   function stringList(value) {
     if (value === null || value === undefined) return [];
     if (typeof value === "string") {
@@ -277,6 +286,109 @@
     return out;
   }
 
+  const DATE_MONTH_WORDS = {
+    stycznia: 1,
+    styczeń: 1,
+    lutego: 2,
+    luty: 2,
+    marca: 3,
+    marzec: 3,
+    kwietnia: 4,
+    kwiecień: 4,
+    maja: 5,
+    maj: 5,
+    czerwca: 6,
+    czerwiec: 6,
+    lipca: 7,
+    lipiec: 7,
+    sierpnia: 8,
+    sierpień: 8,
+    września: 9,
+    wrzesień: 9,
+    października: 10,
+    październik: 10,
+    listopada: 11,
+    listopad: 11,
+    grudnia: 12,
+    grudzień: 12,
+    january: 1,
+    jan: 1,
+    february: 2,
+    feb: 2,
+    march: 3,
+    mar: 3,
+    april: 4,
+    apr: 4,
+    may: 5,
+    june: 6,
+    jun: 6,
+    july: 7,
+    jul: 7,
+    august: 8,
+    aug: 8,
+    september: 9,
+    sept: 9,
+    sep: 9,
+    october: 10,
+    oct: 10,
+    november: 11,
+    nov: 11,
+    december: 12,
+    dec: 12,
+  };
+  const DATE_MONTH_PATTERN = Object.keys(DATE_MONTH_WORDS)
+    .sort((a, b) => b.length - a.length)
+    .join("|");
+  const DATE_TEXT_PATTERN = new RegExp(
+    `(?:^|[^0-9])(\\d{1,2})\\s+(${DATE_MONTH_PATTERN})(?:\\s+(\\d{1,4}))?(?![0-9])`,
+    "i"
+  );
+
+  function parseDateText(value) {
+    const text = String(value == null ? "" : value);
+    const parsed = { year: null, month: null, day: null };
+    if (!text.trim()) return parsed;
+    const monthMatch = DATE_TEXT_PATTERN.exec(text);
+    if (monthMatch) {
+      parsed.day = Number(monthMatch[1]);
+      parsed.month = DATE_MONTH_WORDS[monthMatch[2].toLowerCase()] || null;
+      if (monthMatch[3]) parsed.year = Number(monthMatch[3]);
+      return parsed;
+    }
+    const isoMatch = /(?:^|[^0-9])(\d{4})-(\d{1,2})-(\d{1,2})(?![0-9])/.exec(text);
+    if (isoMatch) {
+      return { year: Number(isoMatch[1]), month: Number(isoMatch[2]), day: Number(isoMatch[3]) };
+    }
+    const yearMatch = /\b(1\d{3}|2\d{3})\b/.exec(text);
+    if (yearMatch) parsed.year = Number(yearMatch[1]);
+    return parsed;
+  }
+
+  function dateYear(date) {
+    if (!isObject(date)) return null;
+    if (isInt(date.year)) return date.year;
+    return parseDateText(date.text).year;
+  }
+
+  function dateYearBounds(date) {
+    const year = dateYear(date);
+    if (year === null) return null;
+    if (date.qualifier === "before") return { min: null, max: year - 1 };
+    if (date.qualifier === "after") return { min: year + 1, max: null };
+    return { min: year, max: year };
+  }
+
+  function checkLifeChronology(person, label, errors) {
+    const birthDate = person.birth && isObject(person.birth) && isObject(person.birth.date) ? person.birth.date : null;
+    const deathDate = person.death && isObject(person.death) && isObject(person.death.date) ? person.death.date : null;
+    if (!birthDate || !deathDate) return;
+    const birth = dateYearBounds(birthDate);
+    const death = dateYearBounds(deathDate);
+    if (birth && death && birth.min !== null && death.max !== null && birth.min > death.max) {
+      errors.push(`${label}: death date must not precede birth date`);
+    }
+  }
+
   function checkDate(date, label, errors) {
     if (date === null || date === undefined) return;
     if (!isObject(date)) {
@@ -319,6 +431,26 @@
         dateObject.getUTCDate() !== day
       ) {
         errors.push(`${label}: invalid calendar date`);
+      }
+    }
+    if (typeof date.text === "string" && month == null && day == null) {
+      const parsed = parseDateText(date.text);
+      if (parsed.month !== null) {
+        const textYear = year == null ? parsed.year : year;
+        if (textYear == null) {
+          errors.push(`${label}: month/day require a year`);
+        } else if (textYear < 1 || textYear > 2200) {
+          errors.push(`${label}.year: expected 1..2200`);
+        } else {
+          const textDate = new Date(Date.UTC(textYear, parsed.month - 1, parsed.day));
+          if (
+            textDate.getUTCFullYear() !== textYear ||
+            textDate.getUTCMonth() !== parsed.month - 1 ||
+            textDate.getUTCDate() !== parsed.day
+          ) {
+            errors.push(`${label}: invalid calendar date`);
+          }
+        }
       }
     }
     if (!date.text && year === null && month === null && day === null) {
@@ -445,6 +577,7 @@
       checkLifeEvent(person.birth, `${label}.birth`, errors);
       checkLifeEvent(person.death, `${label}.death`, errors);
       checkLifeEvent(person.burial, `${label}.burial`, errors);
+      checkLifeChronology(person, label, errors);
       if (!Array.isArray(person.occupations)) errors.push(`${label}.occupations: expected a list of strings`);
       if (typeof person.notes !== "string") errors.push(`${label}.notes: expected a string`);
       checkSources(person, label, sids, errors);
@@ -811,8 +944,16 @@
     return { width, height, nodes, paths };
   }
 
+  function foldSearchText(value) {
+    return String(value == null ? "" : value)
+      .toLowerCase()
+      .replace(/ł/g, "l")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+  }
+
   function searchPeople(index, query) {
-    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
     const people = sortPeople(index.people);
     if (!tokens.length) return people;
     return people.filter((person) => {
@@ -821,19 +962,19 @@
         const event = person[field];
         if (event) places.push(String(event.place || ""));
       }
-      const haystack = [
+      const haystack = foldSearchText([
         person.displayName,
         ...(person.altNames || []),
         ...(person.occupations || []),
         person.notes || "",
         ...places,
-      ].join(" ").toLowerCase();
+      ].join(" "));
       return tokens.every((token) => haystack.includes(token));
     });
   }
 
   function searchDossiers(index, files, query) {
-    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
     const dossiers = [...index.dossiers].sort((a, b) =>
       String(a.title || "").localeCompare(String(b.title || ""), "pl")
     );
@@ -841,9 +982,9 @@
     const result = [];
     for (const metadata of dossiers) {
       const content = files.has(metadata.file) ? files.get(metadata.file) : "";
-      const haystack = [metadata.title, ...(metadata.tags || []), content].join(" ").toLowerCase();
+      const haystack = foldSearchText([metadata.title, ...(metadata.tags || []), content].join(" "));
       if (!tokens.every((token) => haystack.includes(token))) continue;
-      const lower = content.toLowerCase();
+      const lower = foldSearchText(content);
       const positions = tokens.map((token) => lower.indexOf(token)).filter((position) => position >= 0);
       const position = positions.length ? Math.min(...positions) : 0;
       const start = Math.max(0, position - 80);
@@ -854,7 +995,7 @@
   }
 
   function buildSearchIndex(index, files) {
-    const lower = (value) => String(value == null ? "" : value).toLowerCase();
+    const lower = (value) => foldSearchText(value);
     const people = sortPeople(index.people).map((person) => {
       const places = [];
       for (const field of ["birth", "death", "burial"]) {
@@ -906,7 +1047,7 @@
   }
 
   function searchAll(index, files, query, prepared) {
-    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
     const cache = prepared || buildSearchIndex(index, files);
     const matches = (entry) => !tokens.length || tokens.every((token) => entry.haystack.includes(token));
     const people = cache.people.filter(matches).map((entry) => entry.item);
@@ -920,7 +1061,7 @@
         continue;
       }
       const content = entry.content;
-      const lowerContent = content.toLowerCase();
+      const lowerContent = foldSearchText(content);
       const positions = tokens.map((token) => lowerContent.indexOf(token)).filter((position) => position >= 0);
       const position = positions.length ? Math.min(...positions) : 0;
       const start = Math.max(0, position - 80);
@@ -1327,13 +1468,16 @@
     }
     delimiter = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
     const rows = [];
+    const rowLines = [];
     const row = [];
     let field = "";
     let quoted = false;
     let line = 1;
+    let rowStart = 1;
     const pushField = () => { row.push(field); field = ""; };
     const pushRow = () => {
       pushField();
+      rowLines.push(rowStart);
       rows.push(row.splice(0, row.length));
     };
     for (let index = 0; index < text.length; index += 1) {
@@ -1354,17 +1498,20 @@
         if (char === "\r" && text[index + 1] === "\n") index += 1;
         pushRow();
         line += 1;
+        rowStart = line;
       } else field += char;
     }
     if (quoted) throw new Error("CSV has an unterminated quoted field");
     if (field !== "" || row.length) pushRow();
     if (!rows.length) throw new Error("CSV must have a header row");
     const headers = rows.shift().map((header) => header.trim());
+    rowLines.shift();
     if (!headers.length || headers.every((header) => !header)) throw new Error("CSV must have a header row");
     const objects = [];
-    for (const values of rows) {
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const values = rows[rowIndex];
       if (!values.some((value) => String(value).trim())) continue;
-      const object = { _line: line };
+      const object = { _line: rowLines[rowIndex] };
       headers.forEach((header, index) => {
         if (header) object[header] = String(values[index] ?? "").trim();
       });
@@ -1564,7 +1711,7 @@
     const event = (prefix, value) => {
       const eventValue = isObject(value) ? value : {};
       const date = isObject(eventValue.date) ? eventValue.date : {};
-      return [prefix + "Date", date.text || "", prefix + "Year", date.year == null ? "" : date.year, prefix + "Qualifier", date.qualifier || "", prefix + "Place", eventValue.place || ""];
+      return [date.text || "", date.year == null ? "" : date.year, date.qualifier || "", eventValue.place || ""];
     };
     if (kind === "people") {
       lines.push(csvLine(["id", "displayName", "altNames", "sex", "birthDate", "birthYear", "birthQualifier", "birthPlace", "deathDate", "deathYear", "deathQualifier", "deathPlace", "burialDate", "burialYear", "burialQualifier", "burialPlace", "occupations", "notes", "sources", "confidence"]));
@@ -1679,6 +1826,7 @@
     normalizeIndex,
     emptyIndex,
     validateIndex,
+    polishPlural,
     formatDate,
     lifeDates,
     formatEventDate,

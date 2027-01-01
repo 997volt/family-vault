@@ -57,6 +57,79 @@
     migration: "migracja",
     other: "inne",
   };
+  const VALIDATION_KIND_PL = {
+    person: "Osoba",
+    relationship: "Relacja",
+    event: "Wydarzenie",
+    source: "Źródło",
+    dossier: "Dokument",
+    media: "Media",
+    research: "Badanie",
+  };
+  const VALIDATION_FIELD_PL = {
+    schema: "schemat",
+    revision: "rewizja",
+    meta: "metadane",
+    people: "osoby",
+    relationships: "relacje",
+    events: "wydarzenia",
+    sources: "źródła",
+    dossiers: "dokumenty",
+    media: "media",
+    research: "badania",
+    id: "identyfikator",
+    displayName: "nazwa wyświetlana",
+    altNames: "inne nazwiska",
+    sex: "płeć",
+    confidence: "pewność",
+    occupations: "zawody",
+    notes: "notatki",
+    birth: "urodzenie",
+    death: "śmierć",
+    burial: "pochówek",
+    date: "data",
+    text: "opis daty",
+    year: "rok",
+    month: "miesiąc",
+    day: "dzień",
+    qualifier: "kwalifikator",
+    place: "miejsce",
+    note: "notatka",
+    title: "tytuł",
+    author: "autor",
+    publication: "publikacja",
+    url: "URL",
+    citation: "cytowanie",
+    accessed: "data dostępu",
+    file: "plik",
+    contentHash: "suma kontrolna",
+    sizeBytes: "rozmiar",
+    contentType: "typ MIME",
+    personId: "osoba",
+    subjectIds: "osoby",
+    dossierIds: "dokumenty",
+    question: "pytanie",
+    hypothesis: "hipoteza",
+    status: "status",
+    kind: "typ",
+    privacy: "prywatność",
+    tags: "tagi",
+    parent: "rodzic",
+    child: "dziecko",
+    personA: "osoba A",
+    personB: "osoba B",
+    createdAt: "data utworzenia",
+    updatedAt: "data aktualizacji",
+  };
+  const VALIDATION_ID_KINDS = {
+    p: "person",
+    r: "relationship",
+    e: "event",
+    s: "source",
+    d: "dossier",
+    m: "media",
+    q: "research",
+  };
 
   const state = {
     vault: null,
@@ -171,9 +244,20 @@
     const dialog = $("editorDialog");
     document.querySelectorAll(".tab").forEach((tab) => tab.setAttribute("aria-controls", "mainView"));
     dialog.addEventListener("close", () => {
+      // A dialog can be closed and immediately reopened to show a report.
+      // The close event is dispatched asynchronously, so ignore it if the
+      // dialog has already been reopened; otherwise its content would be
+      // wiped while the new modal is open.
+      if (dialog.open) return;
       dialog.innerHTML = "";
       if (editorReturnFocus && document.contains(editorReturnFocus)) editorReturnFocus.focus();
       editorReturnFocus = null;
+    });
+    dialog.addEventListener("input", (event) => {
+      if (event.target && event.target.id) clearFieldError(event.target.id);
+    });
+    dialog.addEventListener("change", (event) => {
+      if (event.target && event.target.id) clearFieldError(event.target.id);
     });
     dialog.addEventListener("keydown", (event) => {
       if (event.key !== "Tab") return;
@@ -213,6 +297,10 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  function plural(count, one, few, many) {
+    return Core.polishPlural(count, one, few, many);
+  }
+
   function confirmDiscardChanges() {
     if (!state.vault || !state.dirty) return true;
     return window.confirm("Masz niezapisane zmiany. Odrzucić je i kontynuować?");
@@ -223,7 +311,8 @@
     $("startScreen").classList.toggle("hidden", hasVault);
     $("workspace").classList.toggle("hidden", !hasVault);
     $("btnClose").classList.toggle("hidden", !hasVault);
-    $("btnSave").classList.toggle("hidden", !hasVault);
+    const canSaveInPlace = hasVault && Boolean(state.vault.handle);
+    $("btnSave").classList.toggle("hidden", !canSaveInPlace);
     $("btnExportZip").classList.toggle("hidden", !hasVault);
     $("btnUndo").classList.toggle("hidden", !hasVault);
     $("btnRedo").classList.toggle("hidden", !hasVault);
@@ -235,7 +324,7 @@
       $("sourceBadge").textContent = "";
       return;
     }
-    $("btnSave").textContent = state.vault.handle ? "Zapisz" : "Eksportuj ZIP";
+    $("btnSave").textContent = "Zapisz";
     $("btnSave").disabled = !state.dirty;
     $("sourceBadge").textContent = `${state.vault.sourceLabel}: ${state.vault.name}`;
     renderSidebar();
@@ -243,6 +332,36 @@
     renderBanner();
     renderMain();
     renderInspector();
+    if (state.tab === "tree" && state.selectedPersonId) {
+      window.requestAnimationFrame(centerSelectedTreeCard);
+    }
+  }
+
+  function centerSelectedTreeCard() {
+    if (!state.vault || state.tab !== "tree") return;
+    const viewport = $("mainView").querySelector(".tree-viewport");
+    const card = viewport ? viewport.querySelector(".tree-card.selected") : null;
+    if (!viewport || !card) return;
+    const viewportRect = viewport.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const deltaX = (cardRect.left + cardRect.width / 2) - (viewportRect.left + viewportRect.width / 2);
+    const deltaY = (cardRect.top + cardRect.height / 2) - (viewportRect.top + viewportRect.height / 2);
+    viewport.scrollLeft += deltaX;
+    viewport.scrollTop += deltaY;
+  }
+
+  function revealInspectorIfStacked() {
+    window.requestAnimationFrame(() => {
+      const inspector = $("inspector");
+      if (!inspector) return;
+      if (inspector.getBoundingClientRect().top < window.innerHeight - 1) return;
+      const reduceMotion = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      inspector.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
+    });
   }
 
   function clearStartError() {
@@ -451,7 +570,7 @@
     if (!hashAvailable) {
       report.warnings.push("Weryfikacja SHA-256 jest niedostępna w tej przeglądarce.");
     } else if (hashFailures) {
-      report.warnings.push(`Nie udało się policzyć SHA-256 dla ${hashFailures} plików.`);
+      report.warnings.push(`Nie udało się policzyć SHA-256 dla ${hashFailures} ${plural(hashFailures, "pliku", "plików", "plików")}.`);
     }
     const maps = buildMaps(index);
     state.vault = {
@@ -551,6 +670,7 @@
     state.selectedDossierId = null;
     state.selectedSourceId = null;
     render();
+    revealInspectorIfStacked();
   }
 
   function selectDossier(dossierId) {
@@ -576,6 +696,12 @@
     if (actionTarget) {
       event.preventDefault();
       handleAction(actionTarget.dataset.action, actionTarget.dataset);
+      return;
+    }
+    const openTabTarget = event.target.closest("[data-open-tab]");
+    if (openTabTarget) {
+      event.preventDefault();
+      setTab(openTabTarget.dataset.openTab);
       return;
     }
     const personTarget = event.target.closest("[data-person-id]");
@@ -637,7 +763,7 @@
 
   async function importMarkdownBatch(files) {
     if (!window.crypto || !window.crypto.subtle) {
-      window.alert("Import dokumentów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+      toast("Import dokumentów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
       return;
     }
     const report = { imported: [], failed: [] };
@@ -749,7 +875,7 @@
     const dossierId = state.selectedDossierId;
     if (!files.length || !state.vault || !dossierId) return;
     if (!window.crypto || !window.crypto.subtle) {
-      window.alert("Import mediów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+      toast("Import mediów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
       return;
     }
     const failures = [];
@@ -789,10 +915,16 @@
     }
     if (imported) {
       afterEdit();
-      toast(`Dodano ${imported} plików media. Zapisz vault, aby utrwalić zmiany.`);
+      const persistenceHint = state.vault.handle
+        ? "Zapisz vault, aby utrwalić zmiany."
+        : "Wyeksportuj ZIP, aby utrwalić zmiany.";
+      toast(`Dodano ${imported} ${plural(imported, "plik", "pliki", "plików")} do sekcji media. ${persistenceHint}`);
     }
     if (failures.length) {
-      window.alert("Nie udało się dodać części mediów:\n" + failures.join("\n"));
+      showReportDialog(
+        "Nie udało się dodać części mediów",
+        `<ul class="error-list">${failures.map((failure) => `<li>${esc(failure)}</li>`).join("")}</ul>`
+      );
     }
   }
 
@@ -841,22 +973,19 @@
     };
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Pytanie badawcze</span><input id="re_question" value="${esc(research.question || "")}"></div>
-        <div class="field"><span>Status</span><select id="re_status">${selectOptions(Object.keys(RESEARCH_STATUS_PL), RESEARCH_STATUS_PL, research.status || "open")}</select></div>
-        <div class="field"><span>Pewność</span><select id="re_confidence">${selectOptions(Object.keys(CONF_PL), CONF_PL, research.confidence || "unknown")}</select></div>
-        <div class="field full"><span>Hipoteza</span><textarea id="re_hypothesis" rows="4">${esc(research.hypothesis || "")}</textarea></div>
-        <div class="field full"><span>Notatki</span><textarea id="re_notes_research" rows="4">${esc(research.notes || "")}</textarea></div>
+        <div class="field full"><label for="re_question">Pytanie badawcze</label><input id="re_question" value="${esc(research.question || "")}"></div>
+        <div class="field"><label for="re_status">Status</label><select id="re_status">${selectOptions(Object.keys(RESEARCH_STATUS_PL), RESEARCH_STATUS_PL, research.status || "open")}</select></div>
+        <div class="field"><label for="re_confidence">Pewność</label><select id="re_confidence">${selectOptions(Object.keys(CONF_PL), CONF_PL, research.confidence || "unknown")}</select></div>
+        <div class="field full"><label for="re_hypothesis">Hipoteza</label><textarea id="re_hypothesis" rows="4">${esc(research.hypothesis || "")}</textarea></div>
+        <div class="field full"><label for="re_notes_research">Notatki</label><textarea id="re_notes_research" rows="4">${esc(research.notes || "")}</textarea></div>
         <div class="field full"><span>Osoby</span>${subjectCheckboxes(research.subjectIds || [])}</div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(research.sources || [])}</div>
         <div class="field full"><span>Dokumenty</span>${dossierCheckboxes(research.dossierIds || [])}</div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj badanie" : "Nowe badanie", body, "Zapisz badanie"));
     $("dialogSave").addEventListener("click", () => {
-      const question = textValue("re_question");
-      if (!question) {
-        window.alert("Pytanie badawcze jest wymagane.");
-        return;
-      }
+      const question = requireText("re_question", "Pytanie badawcze jest wymagane.");
+      if (!question) return;
       const now = new Date().toISOString();
       const updated = {
         id: existing ? existing.id : uniqueId("q"),
@@ -879,6 +1008,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano badanie." : "Dodano badanie.");
     });
   }
 
@@ -910,7 +1040,7 @@
         </div>
       </article>`;
     }).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} pytań</span>${newButton}</div><div class="research-list">${cards}</div></div>`;
+    return `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} ${plural(items.length, "pytanie", "pytania", "pytań")}</span>${newButton}</div><div class="research-list">${cards}</div></div>`;
   }
 
   function formatBytes(bytes) {
@@ -936,7 +1066,7 @@
       </div>
       <button type="button" class="small" data-action="restore-history" data-history-path="${esc(entry.path)}">Przywróć</button>
     </article>`).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Historia</h2><span class="muted">${entries.length} kopii</span>
+    return `<div class="panel"><div class="panel-head"><h2>Historia</h2><span class="muted">${entries.length} ${plural(entries.length, "kopia", "kopie", "kopii")}</span>
       <button type="button" class="small" data-action="download-backup-package">Pobierz paczkę kopii</button></div>
       <p class="field-note">Przywrócenie pokazuje podgląd zmian i działa na pamięci sesji; zapiszesz je przyciskiem Zapisz. Indeks dopasowuje też wersje dokumentów i mediów z kopii, jeśli są dostępne. Bieżąca wersja trafi do kopii przy następnym zapisie.</p>
       <div class="history-list">${rows}</div></div>`;
@@ -966,27 +1096,33 @@
 
   function historyIndexDiff(currentIndex, backupIndex) {
     const collections = [
-      ["people", "osoby"],
-      ["relationships", "relacje"],
-      ["events", "wydarzenia"],
-      ["sources", "źródła"],
-      ["dossiers", "dokumenty"],
-      ["media", "media"],
-      ["research", "badania"],
+      ["people", "osoby", "person"],
+      ["relationships", "relacje", "relationship"],
+      ["events", "wydarzenia", "event"],
+      ["sources", "źródła", "source"],
+      ["dossiers", "dokumenty", "dossier"],
+      ["media", "media", "media"],
+      ["research", "badania", "research"],
     ];
     const parts = [];
-    for (const [key, label] of collections) {
+    for (const [key, label, kind] of collections) {
       const current = new Map((currentIndex[key] || []).map((item) => [item.id, item]));
       const backup = new Map((backupIndex[key] || []).map((item) => [item.id, item]));
       const added = [...backup.keys()].filter((id) => !current.has(id));
       const removed = [...current.keys()].filter((id) => !backup.has(id));
       const changed = [...backup.keys()].filter((id) => current.has(id) && JSON.stringify(current.get(id)) !== JSON.stringify(backup.get(id)));
       if (added.length || removed.length || changed.length) {
+        const names = (ids, sourceIndex) => {
+          const shown = ids.slice(0, 8)
+            .map((id) => esc(entityNameFromIndex(kind, id, sourceIndex)))
+            .join(", ");
+          return `${shown}${ids.length > 8 ? "…" : ""}`;
+        };
         const pieces = [];
-        if (added.length) pieces.push(`dodane: ${added.length}`);
-        if (removed.length) pieces.push(`usunięte: ${removed.length}`);
-        if (changed.length) pieces.push(`zmienione: ${changed.length}`);
-        parts.push(`<li>${esc(label)} — ${esc(pieces.join(", "))}${changed.length ? ` (${esc(changed.slice(0, 8).join(", "))}${changed.length > 8 ? "…" : ""})` : ""}</li>`);
+        if (added.length) pieces.push(`dodane: ${added.length} (${names(added, backupIndex)})`);
+        if (removed.length) pieces.push(`usunięte: ${removed.length} (${names(removed, currentIndex)})`);
+        if (changed.length) pieces.push(`zmienione: ${changed.length} (${names(changed, currentIndex)})`);
+        parts.push(`<li>${esc(label)} — ${pieces.join(", ")}</li>`);
       }
     }
     if (currentIndex.meta.title !== backupIndex.meta.title || currentIndex.meta.description !== backupIndex.meta.description) {
@@ -1129,7 +1265,7 @@
         apply();
       });
     } catch (error) {
-      window.alert("Nie udało się przygotować przywrócenia kopii: " + error.message);
+      toast("Nie udało się przygotować przywrócenia kopii: " + error.message);
     }
   }
 
@@ -1147,9 +1283,9 @@
       }
       const archive = Core.writeZip(archiveEntries);
       downloadBytes(archive, "family-vault-backups.zip");
-      toast(`Pobrano paczkę ${entries.length} kopii.`);
+      toast(`Pobrano paczkę kopii zapasowych (${entries.length}).`);
     } catch (error) {
-      window.alert("Nie udało się pobrać paczki kopii: " + error.message);
+      toast("Nie udało się pobrać paczki kopii: " + error.message);
     }
   }
 
@@ -1178,7 +1314,7 @@
   function openStructuredImportDialog() {
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Format danych</span>
+        <div class="field full"><label for="st_kind">Format danych</label>
           <select id="st_kind">
             <option value="people">CSV — osoby</option>
             <option value="relationships">CSV — relacje</option>
@@ -1186,7 +1322,7 @@
             <option value="gedcom">GEDCOM — osoby i rodziny</option>
           </select>
         </div>
-        <div class="field full"><span>Plik</span>
+        <div class="field full"><label for="st_file">Plik</label>
           <input id="st_file" type="file" accept=".csv,.tsv,.txt,.ged,.gedcom,text/csv,text/plain">
         </div>
       </div>
@@ -1197,7 +1333,7 @@
       const input = $("st_file");
       const file = input && input.files ? input.files[0] : null;
       if (!file) {
-        window.alert("Wybierz plik do importu.");
+        showFieldError("Wybierz plik do importu.", "st_file");
         return;
       }
       try {
@@ -1206,7 +1342,7 @@
         closeEditor();
         importStructured(kind, text);
       } catch (error) {
-        window.alert("Nie udało się odczytać pliku: " + error.message);
+        showFieldError("Nie udało się odczytać pliku: " + error.message, "st_file");
       }
     });
   }
@@ -1218,7 +1354,7 @@
       downloadText(text, filename, "text/csv;charset=utf-8");
       toast(`Pobrano ${filename}.`);
     } catch (error) {
-      window.alert("Nie udało się wyeksportować CSV: " + error.message);
+      toast("Nie udało się wyeksportować CSV: " + error.message);
     }
   }
 
@@ -1228,7 +1364,7 @@
       downloadText(text, "family-vault.ged", "application/x-gedcom;charset=utf-8");
       toast("Pobrano family-vault.ged.");
     } catch (error) {
-      window.alert("Nie udało się wyeksportować GEDCOM: " + error.message);
+      toast("Nie udało się wyeksportować GEDCOM: " + error.message);
     }
   }
 
@@ -1250,7 +1386,7 @@
       }
       showReportDialog("Raport importu", `<p>Zaimportowano: <strong>${report.imported}</strong>${report.summary ? ` — ${esc(report.summary)}` : ""}.</p>${details.join("")}`);
     } catch (error) {
-      window.alert("Import nie powiódł się: " + error.message);
+      showReportDialog("Błąd importu", `<p>${esc("Import nie powiódł się: " + humanizeImportError(error.message))}</p>`);
     }
   }
 
@@ -1267,7 +1403,7 @@
       try {
         record = Core.csvRecord(kind, row);
       } catch (error) {
-        errors.push(`linia ${row._line}: ${error.message}`);
+        errors.push(`linia ${row._line}: ${humanizeImportError(error.message)}`);
         continue;
       }
       if (!record.id) record.id = uniqueId(prefix);
@@ -1275,7 +1411,21 @@
       const validation = Core.validateIndex(index, fileTexts(), state.vault.hashes);
       if (!validation.ok) {
         index[key].pop();
-        errors.push(`linia ${row._line}: ${validation.errors[0] || "błąd walidacji"}`);
+        const displayNames = {};
+        if (kind === "people") {
+          displayNames[`person:${record.id}`] = record.displayName || "NN";
+        } else if (kind === "sources") {
+          displayNames[`source:${record.id}`] = record.title || "(bez tytułu)";
+        } else if (kind === "relationships") {
+          const personLabel = (personId) => {
+            const person = state.vault.maps.people.get(personId);
+            return person ? (person.displayName || "NN") : personId;
+          };
+          displayNames[`relationship:${record.id}`] = record.type === "spouse"
+            ? `${personLabel(record.personA)} – ${personLabel(record.personB)}`
+            : `${personLabel(record.parent)} → ${personLabel(record.child)}`;
+        }
+        errors.push(`linia ${row._line}: ${humanizeImportError(validation.errors[0] || "błąd walidacji", displayNames)}`);
         continue;
       }
       importedIds.push(record.id);
@@ -1346,7 +1496,7 @@
     return {
       imported: parsed.people.length + (index.relationships.length - beforeRelationships),
       skipped,
-      summary: `${parsed.people.length} osób, ${index.relationships.length - beforeRelationships} relacji`,
+      summary: `${parsed.people.length} ${plural(parsed.people.length, "osoba", "osoby", "osób")}, ${index.relationships.length - beforeRelationships} ${plural(index.relationships.length - beforeRelationships, "relacja", "relacje", "relacji")}`,
     };
   }
 
@@ -1774,6 +1924,96 @@
     return element ? element.value.trim() : "";
   }
 
+  function clearFieldErrors() {
+    const dialog = $("editorDialog");
+    if (!dialog) return;
+    dialog.querySelectorAll(".field-error").forEach((node) => node.remove());
+    dialog.querySelectorAll('[aria-invalid="true"]').forEach((field) => {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    });
+  }
+
+  function clearFieldError(fieldId) {
+    const field = $(fieldId);
+    if (!field) return;
+    const describedBy = field.getAttribute("aria-describedby");
+    if (describedBy) {
+      const error = document.getElementById(describedBy);
+      if (error && error.classList.contains("field-error")) error.remove();
+      field.removeAttribute("aria-describedby");
+    }
+    if (field.getAttribute("aria-invalid") === "true") field.removeAttribute("aria-invalid");
+  }
+
+  function showFieldError(message, fieldId = "") {
+    const dialog = $("editorDialog");
+    if (!dialog) return;
+    clearFieldErrors();
+    const field = fieldId ? $(fieldId) : null;
+    const error = document.createElement("p");
+    error.className = "field-error";
+    error.id = field ? `${fieldId}-error` : "editorDialogError";
+    error.setAttribute("role", "alert");
+    error.textContent = message;
+    if (field) {
+      const container = field.closest(".field") || field.parentElement;
+      (container || dialog).appendChild(error);
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", error.id);
+      if (typeof field.scrollIntoView === "function") field.scrollIntoView({ block: "nearest" });
+      if (typeof field.focus === "function") field.focus();
+    } else {
+      const body = dialog.querySelector(".dialog-body");
+      (body || dialog).prepend(error);
+    }
+  }
+
+  function requireText(fieldId, message) {
+    clearFieldErrors();
+    const value = textValue(fieldId);
+    if (!value) {
+      showFieldError(message, fieldId);
+      return "";
+    }
+    return value;
+  }
+
+  function firstValidationError(kind, collection, candidate) {
+    const probe = clone(state.vault.index);
+    const items = probe[collection] || [];
+    const position = items.findIndex((item) => item.id === candidate.id);
+    if (position >= 0) items[position] = candidate;
+    else items.push(candidate);
+    const report = Core.validateIndex(probe, fileTexts(), state.vault.hashes);
+    const prefix = `${kind} ${candidate.id}`;
+    return report.errors.find((error) =>
+      error === prefix || error.startsWith(`${prefix}.`) || error.startsWith(`${prefix}:`)
+    ) || "";
+  }
+
+  function fieldForValidationError(message, kind) {
+    const text = String(message || "").toLowerCase();
+    if (kind === "person") {
+      for (const life of ["birth", "death", "burial"]) {
+        if (text.includes(`.${life}.date.year`)) return `pe_${life}_year`;
+        if (text.includes(`.${life}.date`)) return `pe_${life}_text`;
+        if (text.includes(`.${life}.place`)) return `pe_${life}_place`;
+        if (text.includes(`.${life}.note`)) return `pe_${life}_note`;
+      }
+      if (text.includes("death date must not precede birth date")) return "pe_death_year";
+      if (text.includes(".displayname")) return "pe_name";
+    }
+    if (kind === "event") {
+      if (text.includes(".date.year")) return "ee_year";
+      if (text.includes(".date")) return "ee_text";
+      if (text.includes(".place")) return "ee_place";
+      if (text.includes(".title")) return "ee_title";
+      if (text.includes(".description")) return "ee_description";
+    }
+    return "";
+  }
+
   function checkedValues(name) {
     return [...document.querySelectorAll(`#editorDialog input[name="${name}"]:checked`)].map((input) => input.value);
   }
@@ -1812,13 +2052,16 @@
     ).join("")}</div>`;
   }
 
-  function eventInputs(prefix, event) {
+  function eventInputs(prefix, event, includeNote = false) {
     const date = event && event.date ? event.date : {};
+    const noteField = includeNote
+      ? `<div class="field full"><label for="${prefix}_note">Notatka daty</label><textarea id="${prefix}_note" rows="2">${esc(event && event.note ? event.note : "")}</textarea></div>`
+      : "";
     return `
-      <div class="field"><span>Data (tekst)</span><input id="${prefix}_text" value="${esc(date.text || "")}"></div>
-      <div class="field"><span>Rok</span><input id="${prefix}_year" type="number" min="1" max="2200" value="${esc(date.year == null ? "" : date.year)}"></div>
-      <div class="field"><span>Kwalifikator</span><select id="${prefix}_qual">${selectOptions(DATE_QUALIFIERS, DATEQ_PL, date.qualifier || "unknown")}</select></div>
-      <div class="field"><span>Miejsce</span><input id="${prefix}_place" value="${esc(event && event.place ? event.place : "")}"></div>`;
+      <div class="field"><label for="${prefix}_text">Data (tekst)</label><input id="${prefix}_text" value="${esc(date.text || "")}"></div>
+      <div class="field"><label for="${prefix}_year">Rok</label><input id="${prefix}_year" type="number" min="1" max="2200" value="${esc(date.year == null ? "" : date.year)}"></div>
+      <div class="field"><label for="${prefix}_qual">Kwalifikator</label><select id="${prefix}_qual">${selectOptions(DATE_QUALIFIERS, DATEQ_PL, date.qualifier || "unknown")}</select></div>
+      <div class="field"><label for="${prefix}_place">Miejsce</label><input id="${prefix}_place" value="${esc(event && event.place ? event.place : "")}"></div>${noteField}`;
   }
 
   function readEvent(prefix, oldEvent) {
@@ -1827,13 +2070,15 @@
     const year = yearRaw && Number.isFinite(Number(yearRaw)) ? Number(yearRaw) : null;
     const qualifier = textValue(`${prefix}_qual`) || "unknown";
     const place = textValue(`${prefix}_place`);
-    const oldNote = oldEvent && oldEvent.note ? oldEvent.note : "";
-    if (!text && year === null && !place && !oldNote) return null;
+    const noteInput = $(`${prefix}_note`);
+    const note = noteInput ? noteInput.value : (oldEvent && oldEvent.note ? oldEvent.note : "");
+    if (!text && year === null && !place && !note) return null;
     const oldDate = oldEvent && oldEvent.date ? oldEvent.date : {};
     return {
       ...(oldEvent || {}),
       date: { ...oldDate, text, year, qualifier },
       place,
+      note,
     };
   }
 
@@ -1858,6 +2103,15 @@
     dialog.classList.toggle("wide", wide);
     dialog.setAttribute("aria-modal", "true");
     dialog.innerHTML = html;
+    const heading = dialog.querySelector("h2");
+    if (heading) {
+      heading.id = "editorDialogTitle";
+      dialog.setAttribute("aria-labelledby", "editorDialogTitle");
+      dialog.removeAttribute("aria-label");
+    } else {
+      dialog.removeAttribute("aria-labelledby");
+      dialog.setAttribute("aria-label", "Edytor");
+    }
     dialog.showModal();
     dialog.querySelectorAll("[data-dialog-cancel]").forEach((button) => {
       button.addEventListener("click", closeEditor);
@@ -1890,28 +2144,25 @@
     };
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Nazwa wyświetlana</span><input id="pe_name" value="${esc(person.displayName || "")}"></div>
-        <div class="field"><span>Inne nazwiska (przecinkami)</span><input id="pe_alt" value="${esc((person.altNames || []).join(", "))}"></div>
-        <div class="field"><span>Płeć</span><select id="pe_sex">${selectOptions(Object.keys(SEX_PL), SEX_PL, person.sex || "U")}</select></div>
-        <div class="field"><span>Pewność</span><select id="pe_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, person.confidence || "unknown")}</select></div>
+        <div class="field full"><label for="pe_name">Nazwa wyświetlana</label><input id="pe_name" value="${esc(person.displayName || "")}"></div>
+        <div class="field"><label for="pe_alt">Inne nazwiska (przecinkami)</label><input id="pe_alt" value="${esc((person.altNames || []).join(", "))}"></div>
+        <div class="field"><label for="pe_sex">Płeć</label><select id="pe_sex">${selectOptions(Object.keys(SEX_PL), SEX_PL, person.sex || "U")}</select></div>
+        <div class="field"><label for="pe_conf">Pewność</label><select id="pe_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, person.confidence || "unknown")}</select></div>
         <div class="form-section">Urodzenie</div>
-        ${eventInputs("pe_birth", person.birth)}
+        ${eventInputs("pe_birth", person.birth, true)}
         <div class="form-section">Śmierć</div>
-        ${eventInputs("pe_death", person.death)}
+        ${eventInputs("pe_death", person.death, true)}
         <div class="form-section">Pochówek</div>
-        ${eventInputs("pe_burial", person.burial)}
-        <div class="field full"><span>Zawody (przecinkami)</span><input id="pe_occ" value="${esc((person.occupations || []).join(", "))}"></div>
-        <div class="field full"><span>Notatki</span><textarea id="pe_notes" rows="5">${esc(person.notes || "")}</textarea></div>
+        ${eventInputs("pe_burial", person.burial, true)}
+        <div class="field full"><label for="pe_occ">Zawody (przecinkami)</label><input id="pe_occ" value="${esc((person.occupations || []).join(", "))}"></div>
+        <div class="field full"><label for="pe_notes">Notatki</label><textarea id="pe_notes" rows="5">${esc(person.notes || "")}</textarea></div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(person.sources || [])}</div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj osobę" : "Nowa osoba", body, "Zapisz osobę"));
     $("dialogSave").addEventListener("click", () => {
-      const name = textValue("pe_name");
-      if (!name) {
-        window.alert("Nazwa osoby jest wymagana.");
-        return;
-      }
-      const updated = {
+      const name = requireText("pe_name", "Nazwa osoby jest wymagana.");
+      if (!name) return;
+      const updated = Core.normalizePerson({
         id: existing ? existing.id : uniqueId("p"),
         displayName: name,
         altNames: splitComma(textValue("pe_alt")),
@@ -1923,7 +2174,17 @@
         occupations: splitComma(textValue("pe_occ")),
         notes: $("pe_notes").value,
         sources: checkedValues("sources"),
-      };
+      });
+      const validationError = firstValidationError("person", "people", updated);
+      if (validationError) {
+        showFieldError(
+          humanizeValidationMessage(validationError, {
+            [`person:${updated.id}`]: updated.displayName || "NN",
+          }),
+          fieldForValidationError(validationError, "person")
+        );
+        return;
+      }
       if (existing) {
         Object.assign(existing, updated);
       } else {
@@ -1936,6 +2197,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano osobę." : "Dodano osobę.");
     });
   }
 
@@ -1960,21 +2222,18 @@
     const body = `
       <p class="field-note">Osoba: ${esc(person.displayName || "NN")}</p>
       <div class="form-grid">
-        <div class="field"><span>Typ wydarzenia</span><select id="ee_type">${selectOptions(Object.keys(EVENT_PL), EVENT_PL, event.type || "other")}</select></div>
-        <div class="field"><span>Pewność</span><select id="ee_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, event.confidence || "unknown")}</select></div>
+        <div class="field"><label for="ee_type">Typ wydarzenia</label><select id="ee_type">${selectOptions(Object.keys(EVENT_PL), EVENT_PL, event.type || "other")}</select></div>
+        <div class="field"><label for="ee_conf">Pewność</label><select id="ee_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, event.confidence || "unknown")}</select></div>
         <div class="form-section">Data i miejsce</div>
         ${eventInputs("ee", event)}
-        <div class="field full"><span>Tytuł</span><input id="ee_title" value="${esc(event.title || "")}"></div>
-        <div class="field full"><span>Opis</span><textarea id="ee_description" rows="4">${esc(event.description || "")}</textarea></div>
+        <div class="field full"><label for="ee_title">Tytuł</label><input id="ee_title" value="${esc(event.title || "")}"></div>
+        <div class="field full"><label for="ee_description">Opis</label><textarea id="ee_description" rows="4">${esc(event.description || "")}</textarea></div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(event.sources || [])}</div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj wydarzenie" : "Nowe wydarzenie", body, "Zapisz wydarzenie"));
     $("dialogSave").addEventListener("click", () => {
-      const title = textValue("ee_title");
-      if (!title) {
-        window.alert("Tytuł wydarzenia jest wymagany.");
-        return;
-      }
+      const title = requireText("ee_title", "Tytuł wydarzenia jest wymagany.");
+      if (!title) return;
       const eventDate = readEvent("ee", existing && existing.date ? existing : null);
       const updated = {
         id: existing ? existing.id : uniqueId("e"),
@@ -1987,6 +2246,16 @@
         sources: checkedValues("sources"),
         confidence: textValue("ee_conf"),
       };
+      const validationError = firstValidationError("event", "events", updated);
+      if (validationError) {
+        showFieldError(
+          humanizeValidationMessage(validationError, {
+            [`event:${updated.id}`]: updated.title || "(bez tytułu)",
+          }),
+          fieldForValidationError(validationError, "event")
+        );
+        return;
+      }
       if (existing) {
         Object.assign(existing, updated);
       } else {
@@ -1994,6 +2263,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano wydarzenie." : "Dodano wydarzenie.");
     });
   }
 
@@ -2012,22 +2282,19 @@
     };
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Tytuł</span><input id="se_title" value="${esc(source.title || "")}"></div>
-        <div class="field"><span>Autor</span><input id="se_author" value="${esc(source.author || "")}"></div>
-        <div class="field"><span>Publikacja</span><input id="se_publication" value="${esc(source.publication || "")}"></div>
-        <div class="field"><span>Data</span><input id="se_date" value="${esc(source.date || "")}"></div>
-        <div class="field"><span>Dostęp</span><input id="se_accessed" value="${esc(source.accessed || "")}"></div>
-        <div class="field full"><span>URL</span><input id="se_url" value="${esc(source.url || "")}"></div>
-        <div class="field full"><span>Cytowanie</span><textarea id="se_citation" rows="3">${esc(source.citation || "")}</textarea></div>
-        <div class="field full"><span>Notatki</span><textarea id="se_notes" rows="3">${esc(source.notes || "")}</textarea></div>
+        <div class="field full"><label for="se_title">Tytuł</label><input id="se_title" value="${esc(source.title || "")}"></div>
+        <div class="field"><label for="se_author">Autor</label><input id="se_author" value="${esc(source.author || "")}"></div>
+        <div class="field"><label for="se_publication">Publikacja</label><input id="se_publication" value="${esc(source.publication || "")}"></div>
+        <div class="field"><label for="se_date">Data</label><input id="se_date" value="${esc(source.date || "")}"></div>
+        <div class="field"><label for="se_accessed">Dostęp</label><input id="se_accessed" value="${esc(source.accessed || "")}"></div>
+        <div class="field full"><label for="se_url">URL</label><input id="se_url" value="${esc(source.url || "")}"></div>
+        <div class="field full"><label for="se_citation">Cytowanie</label><textarea id="se_citation" rows="3">${esc(source.citation || "")}</textarea></div>
+        <div class="field full"><label for="se_notes">Notatki</label><textarea id="se_notes" rows="3">${esc(source.notes || "")}</textarea></div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj źródło" : "Nowe źródło", body, "Zapisz źródło"));
     $("dialogSave").addEventListener("click", () => {
-      const title = textValue("se_title");
-      if (!title) {
-        window.alert("Tytuł źródła jest wymagany.");
-        return;
-      }
+      const title = requireText("se_title", "Tytuł źródła jest wymagany.");
+      if (!title) return;
       const updated = {
         id: existing ? existing.id : uniqueId("s"),
         title,
@@ -2050,6 +2317,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano źródło." : "Dodano źródło.");
     });
   }
 
@@ -2083,16 +2351,16 @@
     ).join("");
     const body = `
       <div class="form-grid">
-        <div class="field"><span>Typ relacji</span><select id="re_type">
+        <div class="field"><label for="re_type">Typ relacji</label><select id="re_type">
           <option value="parent"${defaultType === "parent" ? " selected" : ""}>inna osoba jest rodzicem wybranej</option>
           <option value="child"${defaultType === "child" ? " selected" : ""}>inna osoba jest dzieckiem wybranej</option>
           <option value="spouse"${defaultType === "spouse" ? " selected" : ""}>małżonek / partner</option>
         </select></div>
-        <div class="field"><span>Inna osoba</span><select id="re_other">${otherOptions}</select></div>
-        <div class="field" id="re_qualifier_field"><span>Kwalifikator (rodzic/dziecko)</span><select id="re_qualifier">${selectOptions(Object.keys(PARENT_PL), PARENT_PL, existing && existing.qualifier ? existing.qualifier : "unknown")}</select></div>
-        <div class="field hidden" id="re_status_field"><span>Status (małżonek)</span><select id="re_status">${selectOptions(Object.keys(SPOUSE_PL), SPOUSE_PL, existing && existing.status ? existing.status : "unknown")}</select></div>
-        <div class="field"><span>Pewność</span><select id="re_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, existing && existing.confidence ? existing.confidence : "unknown")}</select></div>
-        <div class="field full"><span>Notatki</span><textarea id="re_notes" rows="3">${esc(existing && existing.notes ? existing.notes : "")}</textarea></div>
+        <div class="field"><label for="re_other">Inna osoba</label><select id="re_other">${otherOptions}</select></div>
+        <div class="field" id="re_qualifier_field"><label for="re_qualifier">Kwalifikator (rodzic/dziecko)</label><select id="re_qualifier">${selectOptions(Object.keys(PARENT_PL), PARENT_PL, existing && existing.qualifier ? existing.qualifier : "unknown")}</select></div>
+        <div class="field hidden" id="re_status_field"><label for="re_status">Status (małżonek)</label><select id="re_status">${selectOptions(Object.keys(SPOUSE_PL), SPOUSE_PL, existing && existing.status ? existing.status : "unknown")}</select></div>
+        <div class="field"><label for="re_conf">Pewność</label><select id="re_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, existing && existing.confidence ? existing.confidence : "unknown")}</select></div>
+        <div class="field full"><label for="re_notes">Notatki</label><textarea id="re_notes" rows="3">${esc(existing && existing.notes ? existing.notes : "")}</textarea></div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(existing && existing.sources ? existing.sources : [])}</div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj relację" : "Nowa relacja", body, existing ? "Zapisz relację" : "Dodaj relację"));
@@ -2135,8 +2403,20 @@
         probe.relationships.push(relationship);
       }
       const report = Core.validateIndex(probe, fileTexts(), state.vault.hashes);
-      if (!report.ok) {
-        window.alert(report.errors[0] || "Nieprawidłowa relacja.");
+      const existingErrors = new Set(state.vault.report.errors);
+      const newErrors = report.errors.filter((error) =>
+        !existingErrors.has(error) || error.includes(relationship.id)
+      );
+      if (newErrors.length) {
+        const selectedPerson = state.vault.maps.people.get(selectedId);
+        const otherPerson = state.vault.maps.people.get(otherId);
+        const relationLabel = `${selectedPerson ? (selectedPerson.displayName || "NN") : selectedId} – ${otherPerson ? (otherPerson.displayName || "NN") : otherId}`;
+        showFieldError(
+          humanizeValidationMessage(newErrors[0] || "Nieprawidłowa relacja.", {
+            [`relationship:${relationship.id}`]: relationLabel,
+          }),
+          "re_other"
+        );
         return;
       }
       if (existing) {
@@ -2147,6 +2427,7 @@
       }
       closeEditor();
       afterEdit();
+      toast(existing ? "Zaktualizowano relację." : "Dodano relację.");
     });
   }
 
@@ -2168,16 +2449,16 @@
       : (prefill && typeof prefill.content === "string" ? prefill.content : "");
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Tytuł</span><input id="de_title" value="${esc(dossier.title || "")}"></div>
-        <div class="field"><span>Typ dokumentu</span><select id="de_kind">${selectOptions(Object.keys(KIND_PL), KIND_PL, dossier.kind || "other")}</select></div>
-        <div class="field"><span>Pewność</span><select id="de_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, dossier.confidence || "unknown")}</select></div>
-        <div class="field"><span>Prywatność</span><select id="de_privacy">${selectOptions(Object.keys(PRIVACY_PL), PRIVACY_PL, dossier.privacy || "private")}</select></div>
-        <div class="field"><span>Tagi (przecinkami)</span><input id="de_tags" value="${esc((dossier.tags || []).join(", "))}"></div>
+        <div class="field full"><label for="de_title">Tytuł</label><input id="de_title" value="${esc(dossier.title || "")}"></div>
+        <div class="field"><label for="de_kind">Typ dokumentu</label><select id="de_kind">${selectOptions(Object.keys(KIND_PL), KIND_PL, dossier.kind || "other")}</select></div>
+        <div class="field"><label for="de_conf">Pewność</label><select id="de_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, dossier.confidence || "unknown")}</select></div>
+        <div class="field"><label for="de_privacy">Prywatność</label><select id="de_privacy">${selectOptions(Object.keys(PRIVACY_PL), PRIVACY_PL, dossier.privacy || "private")}</select></div>
+        <div class="field"><label for="de_tags">Tagi (przecinkami)</label><input id="de_tags" value="${esc((dossier.tags || []).join(", "))}"></div>
         <div class="field full"><span>Osoby</span>${subjectCheckboxes(dossier.subjectIds || [])}</div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(dossier.sources || [])}</div>
       </div>
       <div class="doc-editor-grid">
-        <div class="field"><span>Treść Markdown</span><textarea id="de_content" class="code" spellcheck="false">${esc(content)}</textarea></div>
+        <div class="field"><label for="de_content">Treść Markdown</label><textarea id="de_content" class="code" spellcheck="false">${esc(content)}</textarea></div>
         <div class="doc-editor-preview"><h3>Podgląd</h3><div id="de_preview" class="markdown"></div></div>
       </div>`;
     openEditor(formShell(existing ? "Edytuj dokument" : (prefill ? "Importuj dokument" : "Nowy dokument"), body, "Zapisz dokument", true), true);
@@ -2187,13 +2468,10 @@
     $("de_content").addEventListener("input", updatePreview);
     updatePreview();
     $("dialogSave").addEventListener("click", async () => {
-      const title = textValue("de_title");
-      if (!title) {
-        window.alert("Tytuł dokumentu jest wymagany.");
-        return;
-      }
+      const title = requireText("de_title", "Tytuł dokumentu jest wymagany.");
+      if (!title) return;
       if (!window.crypto || !window.crypto.subtle) {
-        window.alert("Zapis dokumentu wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+        showFieldError("Zapis dokumentu wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
         return;
       }
       const contentValue = $("de_content").value;
@@ -2233,8 +2511,9 @@
         state.selectedSourceId = null;
         closeEditor();
         afterEdit();
+        toast(existing ? "Zaktualizowano dokument." : "Dodano dokument.");
       } catch (error) {
-        window.alert("Nie udało się zapisać dokumentu: " + error.message);
+        showFieldError("Nie udało się zapisać dokumentu: " + error.message);
       }
     });
   }
@@ -2355,14 +2634,14 @@
         toast("Pobrano ZIP.");
       }
     } catch (error) {
-      window.alert("Nie udało się wyeksportować ZIP-a: " + error.message);
+      toast("Nie udało się wyeksportować ZIP-a: " + error.message);
     }
   }
 
   function openExportDialog() {
     const body = `
       <div class="form-grid">
-        <div class="field full"><span>Maksymalna widoczność</span>
+        <div class="field full"><label for="ex_privacy">Maksymalna widoczność</label>
           <select id="ex_privacy">
             <option value="public">public — tylko dokumenty i media publiczne</option>
             <option value="family">family — publiczne + rodzinne</option>
@@ -2751,7 +3030,7 @@
       if (state.vault.handle) await saveToDirectory();
       else await exportZip();
     } catch (error) {
-      window.alert("Nie udało się zapisać: " + error.message);
+      toast("Nie udało się zapisać: " + error.message);
     } finally {
       saving = false;
       if (state.vault) render();
@@ -2773,9 +3052,12 @@
         </button>`).join("") + more
       : `<div class="empty"><strong>Brak osób</strong>Zmień frazę wyszukiwania.</div>`;
     $("stats").textContent =
-      `${index.people.length} osób · ${index.relationships.length} relacji · ` +
-      `${index.events.length} wydarzeń · ${index.sources.length} źródeł · ` +
-      `${index.dossiers.length} dokumentów · ${(index.media || []).length} mediów`;
+      `${index.people.length} ${plural(index.people.length, "osoba", "osoby", "osób")} · ` +
+      `${index.relationships.length} ${plural(index.relationships.length, "relacja", "relacje", "relacji")} · ` +
+      `${index.events.length} ${plural(index.events.length, "wydarzenie", "wydarzenia", "wydarzeń")} · ` +
+      `${index.sources.length} ${plural(index.sources.length, "źródło", "źródła", "źródeł")} · ` +
+      `${index.dossiers.length} ${plural(index.dossiers.length, "dokument", "dokumenty", "dokumentów")} · ` +
+      `${(index.media || []).length} ${plural((index.media || []).length, "medium", "media", "mediów")}`;
   }
 
   function renderToolbar() {
@@ -2816,12 +3098,14 @@
     if (report.errors.length) {
       banner.className = "banner error";
       banner.textContent =
-        `Walidacja: ${report.errors.length} błędów i ${report.warnings.length} ostrzeżeń. ` +
+        `Walidacja: ${report.errors.length} ${plural(report.errors.length, "błąd", "błędy", "błędów")} i ` +
+        `${report.warnings.length} ${plural(report.warnings.length, "ostrzeżenie", "ostrzeżenia", "ostrzeżeń")}. ` +
         "Szczegóły w zakładce Walidacja.";
     } else if (report.warnings.length) {
       banner.className = "banner warning";
       banner.textContent =
-        `Walidacja: ${report.warnings.length} ostrzeżeń. Szczegóły w zakładce Walidacja.`;
+        `Walidacja: ${report.warnings.length} ${plural(report.warnings.length, "ostrzeżenie", "ostrzeżenia", "ostrzeżeń")}. ` +
+        "Szczegóły w zakładce Walidacja.";
     } else {
       banner.className = "banner hidden";
       banner.textContent = "";
@@ -2937,7 +3221,7 @@
       const more = dossiers.length > visible.length
         ? `<button type="button" class="small more-button" data-action="show-more-documents">Pokaż więcej dokumentów (${dossiers.length - visible.length})</button>`
         : "";
-      return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2><span class="muted">${dossiers.length} dokumentów</span>${newDossierButton}</div><div class="doc-list">${items}${more}</div></div>`;
+      return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2><span class="muted">${dossiers.length} ${plural(dossiers.length, "dokument", "dokumenty", "dokumentów")}</span>${newDossierButton}</div><div class="doc-list">${items}${more}</div></div>`;
     }
     const dossier = maps.dossiers.get(state.selectedDossierId);
     if (!dossier) {
@@ -2982,7 +3266,7 @@
         <span class="source-title">${esc(source.title || "(bez tytułu)")}</span>
         <span class="source-meta">${esc([source.author, source.date].filter(Boolean).join(" · ") || "brak autora i daty")}</span>
       </button>`).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} źródeł</span>${newSourceButton}</div><div class="source-list">${items}</div></div>`;
+    return `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} ${plural(sources.length, "źródło", "źródła", "źródeł")}</span>${newSourceButton}</div><div class="source-list">${items}</div></div>`;
   }
 
   function renderSearchResults(query) {
@@ -3056,7 +3340,7 @@
     if (truncated) {
       sections.push(`<div class="inline-actions"><button type="button" class="small" data-action="show-more-search">Pokaż więcej wyników (${state.searchLimit + 100} na grupę)</button></div>`);
     }
-    return `<div class="search-summary muted">Znaleziono ${total} wyników.</div>${sections.join("")}`;
+    return `<div class="search-summary muted">Znaleziono ${total} ${plural(total, "wynik", "wyniki", "wyników")}.</div>${sections.join("")}`;
   }
 
   function renderSearchView() {
@@ -3065,6 +3349,224 @@
       <div class="search-box"><input id="fullSearch" type="search" placeholder="Szukaj w całym vaultcie, w tym w treści dokumentów..." value="${esc(state.searchQuery)}" aria-label="Szukaj w vaultcie"></div>
       <div id="searchResults" class="search-results" aria-live="polite">${renderSearchResults(state.searchQuery)}</div>
     </div>`;
+  }
+
+  function entityNameFromIndex(kind, id, index) {
+    if (!index) return id;
+    const people = index.people || [];
+    const personName = (personId) => {
+      const person = people.find((item) => item.id === personId);
+      return person ? (person.displayName || "NN") : personId;
+    };
+    if (kind === "relationship") {
+      const relationship = (index.relationships || []).find((item) => item.id === id);
+      if (!relationship) return id;
+      if (relationship.type === "spouse") {
+        return `${personName(relationship.personA)} – ${personName(relationship.personB)}`;
+      }
+      return `${personName(relationship.parent)} → ${personName(relationship.child)}`;
+    }
+    const collections = {
+      person: people,
+      event: index.events,
+      source: index.sources,
+      dossier: index.dossiers,
+      media: index.media,
+      research: index.research,
+    };
+    const item = (collections[kind] || []).find((entry) => entry.id === id);
+    if (!item) return id;
+    if (kind === "person") return item.displayName || "NN";
+    if (kind === "research") return item.question || "(bez pytania)";
+    if (kind === "event") return item.title || "(bez tytułu)";
+    if (kind === "media") return item.title || item.file || "(bez nazwy)";
+    return item.title || "(bez tytułu)";
+  }
+
+  function entityName(kind, id) {
+    return state.vault ? entityNameFromIndex(kind, id, state.vault.index) : id;
+  }
+
+  function validationEntityLink(kind, id) {
+    const name = esc(entityName(kind, id) || id);
+    if (!state.vault) return `<span>${name}</span>`;
+    const maps = state.vault.maps;
+    if (kind === "person" && maps.people.has(id)) {
+      return `<button type="button" class="link-button" data-person-id="${esc(id)}">${name}</button>`;
+    }
+    if (kind === "source" && maps.sources.has(id)) {
+      return `<button type="button" class="link-button" data-source-id="${esc(id)}">${name}</button>`;
+    }
+    if (kind === "dossier" && maps.dossiers.has(id)) {
+      return `<button type="button" class="link-button" data-dossier-id="${esc(id)}">${name}</button>`;
+    }
+    if (kind === "event") {
+      const event = (state.vault.index.events || []).find((item) => item.id === id);
+      if (event && maps.people.has(event.personId)) {
+        return `<button type="button" class="link-button" data-person-id="${esc(event.personId)}">${name}</button>`;
+      }
+    }
+    if (kind === "relationship") {
+      const relationship = (state.vault.index.relationships || []).find((item) => item.id === id);
+      const personId = relationship ? (relationship.parent || relationship.personA) : "";
+      if (personId && maps.people.has(personId)) {
+        return `<button type="button" class="link-button" data-person-id="${esc(personId)}">${name}</button>`;
+      }
+    }
+    if (kind === "media") {
+      const media = (state.vault.index.media || []).find((item) => item.id === id);
+      if (media && media.dossierId && maps.dossiers.has(media.dossierId)) {
+        return `<button type="button" class="link-button" data-dossier-id="${esc(media.dossierId)}">${name}</button>`;
+      }
+    }
+    if (kind === "research") {
+      return `<button type="button" class="link-button" data-open-tab="research">${name}</button>`;
+    }
+    return `<span>${name}</span>`;
+  }
+
+  function translateFieldPath(path) {
+    const clean = String(path || "").replace(/^:/, "").replace(/^\./, "");
+    if (!clean) return "";
+    return clean.split(".").map((token) => {
+      const match = /^([A-Za-z0-9_]+)(\[\d+\])?$/.exec(token);
+      if (!match) return token;
+      const label = VALIDATION_FIELD_PL[match[1]] || match[1];
+      return label + (match[2] || "");
+    }).join(" › ");
+  }
+
+  function translateValidationPhrase(phrase) {
+    const text = String(phrase || "").trim();
+    const exact = {
+      "expected a string": "musi być tekstem",
+      "expected a string or null": "musi być tekstem lub puste",
+      "expected an object": "musi być obiektem",
+      "expected an object or null": "musi być obiektem lub puste",
+      "expected a list": "musi być listą",
+      "expected a list of strings": "musi być listą tekstów",
+      "expected strings": "musi być tekstem",
+      "must not be empty": "nie może być puste",
+      "expected an integer or null": "musi być liczbą całkowitą lub puste",
+      "expected a non-negative integer": "musi być liczbą całkowitą nieujemną",
+      "invalid calendar date": "nieprawidłowa data kalendarzowa",
+      "month/day require a year": "miesiąc i dzień wymagają podania roku",
+      "day requires a month": "dzień wymaga podania miesiąca",
+      "empty date object": "pusta data",
+      "expected sha256:<64 hex characters>": "musi być sumą SHA-256 w formacie sha256:<64 znaki hex>",
+      "expected media/<id>/<filename>": "musi mieć postać media/<id>/<nazwa pliku>",
+      "inline content is not allowed in variant B": "treść osadzona w indeksie nie jest dozwolona",
+      "duplicate parent-child relationship": "zduplikowana relacja rodzic–dziecko",
+      "duplicate spouse relationship": "zduplikowana relacja małżeńska",
+      "a person cannot be their own parent": "osoba nie może być swoim rodzicem",
+      "a person cannot be their own spouse": "osoba nie może być swoim małżonkiem",
+      "contentHash does not match media file": "suma kontrolna nie odpowiada plikowi mediów",
+      "contentHash does not match file content": "suma kontrolna nie odpowiada treści pliku",
+      "sizeBytes does not match file size": "rozmiar nie odpowiada rozmiarowi pliku",
+      "death date must not precede birth date": "data śmierci nie może poprzedzać daty urodzenia",
+    };
+    if (Object.prototype.hasOwnProperty.call(exact, text)) return exact[text];
+    let match;
+    if ((match = /^expected one of (.+)$/.exec(text))) return `musi być jedną z wartości: ${match[1]}`;
+    if ((match = /^expected (\d+)\.\.(\d+)$/.exec(text))) return `musi mieścić się w zakresie ${match[1]}–${match[2]}`;
+    if ((match = /^expected (.+) or (.+)$/.exec(text))) return `musi być ${match[1]} albo ${match[2]}`;
+    if ((match = /^expected "(.+)"$/.exec(text))) return `oczekiwano „${match[1]}”`;
+    if ((match = /^expected (dossiers\/\S+)$/.exec(text))) return `oczekiwano pliku ${match[1]}`;
+    if ((match = /^invalid ([a-z-]+) id (.+)$/.exec(text))) return `nieprawidłowy identyfikator (${match[1]}): ${match[2]}`;
+    if ((match = /^duplicate id (.+)$/.exec(text))) return `zduplikowany identyfikator ${match[1]}`;
+    if ((match = /^unknown (parent|child|person|source|subject|dossier|personA|personB) (.+)$/.exec(text))) {
+      const names = {
+        parent: "nieznany rodzic",
+        child: "nieznane dziecko",
+        person: "nieznana osoba",
+        source: "nieznane źródło",
+        subject: "nieznana osoba",
+        dossier: "nieznany dokument",
+        personA: "nieznana osoba",
+        personB: "nieznana osoba",
+      };
+      return `${names[match[1]] || "nieznana wartość"} ${match[2]}`;
+    }
+    if ((match = /^missing dossier file (.+)$/.exec(text))) return `brak pliku dokumentu ${match[1]}`;
+    if ((match = /^missing media file (.+)$/.exec(text))) return `brak pliku mediów ${match[1]}`;
+    if ((match = /^orphan dossier file: (.+)$/.exec(text))) return `osierocony plik dokumentu: ${match[1]}`;
+    if ((match = /^orphan media file: (.+)$/.exec(text))) return `osierocony plik mediów: ${match[1]}`;
+    if ((match = /^parent-child cycle involving (.+)$/.exec(text))) return `cykl relacji rodzic–dziecko obejmuje ${match[1]}`;
+    return text;
+  }
+
+  function replaceValidationIds(value) {
+    return String(value || "").replace(/"([psredmq]_[A-Za-z0-9_-]+)"/g, (match, id) => {
+      const kind = VALIDATION_ID_KINDS[id[0]];
+      return kind ? `„${entityName(kind, id)}”` : match;
+    });
+  }
+
+  function humanizeValidationDetail(rawDetail) {
+    const value = String(rawDetail || "");
+    const whole = translateValidationPhrase(value);
+    if (whole !== value) return replaceValidationIds(whole);
+    const colon = value.indexOf(": ");
+    const rawPath = colon >= 0 ? value.slice(0, colon) : "";
+    const message = colon >= 0 ? value.slice(colon + 2) : value;
+    const path = translateFieldPath(rawPath);
+    const translated = replaceValidationIds(translateValidationPhrase(message));
+    return path ? `${path}: ${translated}` : translated;
+  }
+
+  function parseValidationEntity(raw) {
+    const match = /^(person|relationship|event|source|dossier|media|research) ([A-Za-z0-9_-]+)(.*)$/s.exec(raw);
+    if (match) return { kind: match[1], id: match[2], rest: match[3] };
+    const idOnly = /^([psredmq]_[A-Za-z0-9_-]+): (.*)$/s.exec(raw);
+    if (idOnly) {
+      const kind = VALIDATION_ID_KINDS[idOnly[1][0]];
+      if (kind) return { kind, id: idOnly[1], rest: `: ${idOnly[2]}` };
+    }
+    return null;
+  }
+
+  function formatValidationEntry(raw) {
+    const entity = parseValidationEntity(raw);
+    if (!entity) return `<li>${esc(humanizeValidationDetail(raw))}</li>`;
+    const label = VALIDATION_KIND_PL[entity.kind] || entity.kind;
+    const name = validationEntityLink(entity.kind, entity.id);
+    const detail = humanizeValidationDetail(entity.rest);
+    return `<li><strong>${esc(label)}</strong> ${name}${detail ? ` — ${esc(detail)}` : ""}</li>`;
+  }
+
+  function humanizeValidationMessage(raw, displayNames = null) {
+    const entity = parseValidationEntity(raw);
+    if (!entity) return humanizeValidationDetail(raw);
+    const label = VALIDATION_KIND_PL[entity.kind] || entity.kind;
+    const key = `${entity.kind}:${entity.id}`;
+    const name = displayNames && Object.prototype.hasOwnProperty.call(displayNames, key)
+      ? displayNames[key]
+      : entityName(entity.kind, entity.id);
+    const detail = humanizeValidationDetail(entity.rest);
+    return `${label} ${name}${detail ? ` — ${detail}` : ""}`;
+  }
+
+  function humanizeImportError(message, displayNames = null) {
+    const text = String(message || "");
+    if (/^(person|relationship|event|source|dossier|media|research) [A-Za-z0-9_-]+/.test(text)) {
+      return humanizeValidationMessage(text, displayNames);
+    }
+    const yearMatch = /^(birth|death|burial)Year must be an integer$/.exec(text);
+    if (yearMatch) {
+      const labels = { birth: "urodzenia", death: "śmierci", burial: "pochówku" };
+      return `rok daty ${labels[yearMatch[1]]} musi być liczbą całkowitą`;
+    }
+    if (text === "relationship type must be parent-child or spouse") {
+      return "typ relacji musi być „rodzic–dziecko” albo „małżeństwo”";
+    }
+    if (text === "CSV content must not be empty") return "plik CSV jest pusty";
+    if (text === "CSV must have a header row") return "plik CSV musi mieć wiersz nagłówka";
+    if (text === "CSV has an unterminated quoted field") return "plik CSV ma niedomknięte pole w cudzysłowie";
+    if (text === "GEDCOM content must not be empty") return "plik GEDCOM jest pusty";
+    const lineMatch = /^invalid GEDCOM line: (.+)$/s.exec(text);
+    if (lineMatch) return `nieprawidłowa linia GEDCOM: ${lineMatch[1]}`;
+    if (/^unsupported CSV kind: /.test(text)) return "nieobsługiwany typ CSV";
+    return text;
   }
 
   function renderValidationView() {
@@ -3076,14 +3578,14 @@
     if (report.errors.length) {
       sections.push(
         `<h3>Błędy (${report.errors.length})</h3><ul class="error-list">` +
-        report.errors.map((error) => `<li>${esc(error)}</li>`).join("") +
+        report.errors.map(formatValidationEntry).join("") +
         "</ul>"
       );
     }
     if (report.warnings.length) {
       sections.push(
         `<h3>Ostrzeżenia (${report.warnings.length})</h3><ul class="warning-list">` +
-        report.warnings.map((warning) => `<li>${esc(warning)}</li>`).join("") +
+        report.warnings.map(formatValidationEntry).join("") +
         "</ul>"
       );
     }

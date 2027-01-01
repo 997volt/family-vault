@@ -3,7 +3,7 @@
   --panel: #ffffff;
   --panel-soft: #f8faf9;
   --ink: #1d2a31;
-  --muted: #687880;
+  --muted: #5f6f77;
   --line: #d9e0dd;
   --line-strong: #b9c8c5;
   --accent: #0f5c78;
@@ -942,6 +942,15 @@ a {
     padding: 10px 12px;
   }
 
+  .tabs {
+    gap: 3px;
+  }
+
+  .tab {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
   .privacy {
     width: 100%;
     margin-left: 0;
@@ -1064,9 +1073,29 @@ a {
   min-width: 0;
 }
 
-.field > span {
+.field > span,
+.field > label {
   color: var(--muted);
   font-size: 12px;
+}
+
+.field-error {
+  margin: 2px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.dialog-body > .field-error {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid #f0c2bd;
+  border-radius: 8px;
+  background: var(--danger-soft);
+}
+
+.editor-dialog [aria-invalid="true"] {
+  border-color: var(--danger);
 }
 
 .field input,
