@@ -4,6 +4,7 @@ vault/
 /family-vault.json
 /dossiers/
 /backups/
+audit/
 /.family-vault.lock
 *.private.json
 *.private.md

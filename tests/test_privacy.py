@@ -5,7 +5,7 @@ import ast
 import unittest
 from pathlib import Path
 
-from family_vault.mcp import TOOLS
+from family_vault.mcp import TOOLS, WRITE_TOOLS
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1] / "family_vault"
 NETWORK_MODULES = {
@@ -56,9 +56,13 @@ class PrivacyTests(unittest.TestCase):
                         f"{path.name} imports network module {name!r}",
                     )
 
-    def test_mcp_exposes_no_write_tools(self) -> None:
+    def test_mcp_exposes_no_write_tools_by_default(self) -> None:
         names = {tool["name"] for tool in TOOLS}
         self.assertEqual(names & WRITE_TOOL_NAMES, set())
+
+    def test_write_tools_are_separately_declared(self) -> None:
+        names = {tool["name"] for tool in WRITE_TOOLS}
+        self.assertEqual(names, WRITE_TOOL_NAMES)
 
 
 if __name__ == "__main__":

@@ -140,6 +140,137 @@ class CliTests(unittest.TestCase):
             response = json.loads(completed.stdout.strip())
             self.assertEqual(response["result"]["serverInfo"]["name"], "family-vault")
 
+    def test_write_requires_allow_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            completed = run_cli(vault.root, "create-person", "--data", '{"displayName": "CLI person"}')
+            self.assertEqual(completed.returncode, 1)
+            self.assertIn("--allow-write", json.loads(completed.stderr)["error"])
+            self.assertEqual(len(vault.list_people()), 2)
+
+    def test_allow_write_person_crud(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            created = run_cli(
+                vault.root,
+                "--allow-write",
+                "create-person",
+                "--data",
+                json.dumps({"displayName": "CLI person"}),
+            )
+            self.assertEqual(created.returncode, 0, created.stderr)
+            created_result = json.loads(created.stdout)
+            person_id = created_result["person"]["id"]
+            self.assertEqual(created_result["person"]["displayName"], "CLI person")
+            updated = run_cli(
+                vault.root,
+                "--allow-write",
+                "update-person",
+                "--id",
+                person_id,
+                "--data",
+                json.dumps({"displayName": "CLI person updated"}),
+                "--expected-revision",
+                str(created_result["revision"]),
+            )
+            self.assertEqual(updated.returncode, 0, updated.stderr)
+            self.assertEqual(json.loads(updated.stdout)["person"]["displayName"], "CLI person updated")
+            deleted = run_cli(vault.root, "--allow-write", "delete-person", "--id", person_id)
+            self.assertEqual(deleted.returncode, 0, deleted.stderr)
+            self.assertEqual(json.loads(deleted.stdout)["deleted"]["id"], person_id)
+            self.assertTrue(vault.validate()["ok"])
+
+    def test_write_revision_conflict_is_json_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            stale = vault.load_index()["revision"]
+            vault.update_person("p_one", {"notes": "changed"})
+            completed = run_cli(
+                vault.root,
+                "--allow-write",
+                "update-person",
+                "--id",
+                "p_one",
+                "--data",
+                '{"notes": "stale"}',
+                "--expected-revision",
+                str(stale),
+            )
+            self.assertEqual(completed.returncode, 1)
+            self.assertIn("revision conflict", json.loads(completed.stderr)["error"])
+
+    def test_create_update_delete_dossier_via_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            created = run_cli(
+                vault.root,
+                "--allow-write",
+                "create-dossier",
+                "--data",
+                json.dumps({"id": "d_cli", "kind": "research", "title": "CLI dossier"}),
+                "--content",
+                "Initial CLI body\n",
+            )
+            self.assertEqual(created.returncode, 0, created.stderr)
+            self.assertEqual(json.loads(created.stdout)["dossier"]["id"], "d_cli")
+            self.assertEqual(
+                (vault.root / "dossiers" / "d_cli.md").read_text(encoding="utf-8"),
+                "Initial CLI body\n",
+            )
+            updated = run_cli(
+                vault.root,
+                "--allow-write",
+                "update-dossier",
+                "--id",
+                "d_cli",
+                "--data",
+                '{"title": "CLI dossier updated"}',
+                "--content",
+                "Updated CLI body\n",
+            )
+            self.assertEqual(updated.returncode, 0, updated.stderr)
+            updated_result = json.loads(updated.stdout)
+            self.assertEqual(updated_result["dossier"]["title"], "CLI dossier updated")
+            self.assertEqual(
+                vault.get_dossier("d_cli")["content"], "Updated CLI body\n"
+            )
+            deleted = run_cli(
+                vault.root, "--allow-write", "delete-dossier", "--id", "d_cli"
+            )
+            self.assertEqual(deleted.returncode, 0, deleted.stderr)
+            self.assertFalse((vault.root / "dossiers" / "d_cli.md").exists())
+
+    def test_write_audit_log_has_no_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            completed = run_cli(
+                vault.root,
+                "--allow-write",
+                "--audit",
+                "create-dossier",
+                "--data",
+                '{"id": "d_audit", "kind": "research", "title": "Audited"}',
+                "--content",
+                "Secret synthetic body\n",
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            log = vault.root / "audit" / "agent-log.jsonl"
+            self.assertTrue(log.is_file())
+            text = log.read_text(encoding="utf-8")
+            self.assertIn("create_dossier", text)
+            self.assertIn("d_audit", text)
+            self.assertNotIn("Secret synthetic body", text)
+
+    def test_read_only_and_allow_write_are_mutually_exclusive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            completed = run_cli(
+                vault.root, "--read-only", "--allow-write", "info"
+            )
+            self.assertEqual(completed.returncode, 1)
+            self.assertIn("cannot be used together", json.loads(completed.stderr)["error"])
+
+
 
 if __name__ == "__main__":
     unittest.main()

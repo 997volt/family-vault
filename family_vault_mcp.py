@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone read-only MCP entry point for Family Vault Phase 1."""
+"""Standalone MCP entry point for Family Vault (read-only unless --allow-write)."""
 from __future__ import annotations
 
 from family_vault.mcp import main

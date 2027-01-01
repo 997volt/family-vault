@@ -122,6 +122,158 @@ class McpTests(unittest.TestCase):
             self.assertTrue(response["result"]["isError"])
             self.assertIn("unknown tool", response["result"]["content"][0]["text"])
 
+    def test_allow_write_lists_and_creates_person(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            messages = [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "create_person",
+                        "arguments": {"data": {"displayName": "MCP person"}},
+                    },
+                },
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            responses = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+            by_id = {response["id"]: response for response in responses}
+            tools = {tool["name"]: tool for tool in by_id[1]["result"]["tools"]}
+            names = set(tools)
+            self.assertIn("create_person", names)
+            self.assertIn("delete_dossier", names)
+            self.assertNotIn("data", tools["delete_dossier"]["inputSchema"].get("required", []))
+            created = json.loads(by_id[2]["result"]["content"][0]["text"])
+            self.assertFalse(by_id[2]["result"]["isError"])
+            self.assertEqual(created["person"]["displayName"], "MCP person")
+            self.assertEqual(created["revision"], vault.load_index()["revision"])
+
+    def test_allow_write_revision_conflict_is_tool_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            message = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "update_person",
+                    "arguments": {
+                        "id": "p_one",
+                        "data": {"notes": "stale"},
+                        "expectedRevision": 0,
+                    },
+                },
+            }
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                ],
+                input=json.dumps(message) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            response = json.loads(completed.stdout.strip())
+            self.assertTrue(response["result"]["isError"])
+            self.assertIn("revision conflict", response["result"]["content"][0]["text"])
+
+    def test_mcp_dossier_write_and_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            message = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_dossier",
+                    "arguments": {
+                        "data": {"id": "d_mcp", "kind": "research", "title": "MCP dossier"},
+                        "content": "MCP dossier body\n",
+                    },
+                },
+            }
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                    "--audit",
+                ],
+                input=json.dumps(message) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            response = json.loads(completed.stdout.strip())
+            self.assertFalse(response["result"]["isError"])
+            self.assertEqual(
+                (vault.root / "dossiers" / "d_mcp.md").read_text(encoding="utf-8"),
+                "MCP dossier body\n",
+            )
+            log = (vault.root / "audit" / "agent-log.jsonl").read_text(encoding="utf-8")
+            self.assertIn("mcp", log)
+            self.assertIn("create_dossier", log)
+            self.assertNotIn("MCP dossier body", log)
+
+    def test_read_only_mode_refuses_write_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            message = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_person",
+                    "arguments": {"data": {"displayName": "Blocked"}},
+                },
+            }
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--read-only",
+                ],
+                input=json.dumps(message) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            response = json.loads(completed.stdout.strip())
+            self.assertTrue(response["result"]["isError"])
+            self.assertIn("unknown tool", response["result"]["content"][0]["text"])
+            self.assertEqual(len(vault.list_people()), 2)
+
+
 
 if __name__ == "__main__":
     unittest.main()

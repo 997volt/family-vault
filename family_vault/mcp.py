@@ -1,7 +1,7 @@
-"""Read-only MCP server for Family Vault Phase 1.
+"""Local MCP stdio server for Family Vault.
 
-This is a small JSON-RPC 2.0 server over stdio. It exposes read tools only;
-the write tools described in the plan arrive with a later phase.
+The server is read-only by default. Write tools are exposed only when the
+process is started with ``--allow-write``. No network access is used.
 """
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ import sys
 from typing import Any, TextIO
 
 from . import __version__
+from .audit import append_audit
 from .storage import Vault, VaultError
 
-TOOLS: list[dict[str, Any]] = [
+READ_TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_vault_info",
         "description": "Return schema version, revision, title, and entity counts.",
@@ -106,33 +107,203 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def call_tool(vault: Vault, name: str, arguments: dict[str, Any]) -> Any:
-    if name == "get_vault_info":
-        return vault.get_info()
-    if name == "list_people":
-        return vault.list_people()
-    if name == "get_person":
-        return vault.get_person(str(arguments.get("id", "")))
-    if name == "search_people":
-        return vault.search_people(str(arguments.get("query", "")))
-    if name == "list_relationships":
-        return vault.list_relationships()
-    if name == "list_events":
-        person_id = arguments.get("personId")
-        return vault.list_events(str(person_id) if person_id is not None else None)
-    if name == "list_sources":
-        return vault.list_sources()
-    if name == "list_dossiers":
-        return vault.list_dossiers()
-    if name == "get_dossier":
-        return vault.get_dossier(str(arguments.get("id", "")))
-    if name == "search_dossiers":
-        return vault.search_dossiers(str(arguments.get("query", "")))
-    if name == "validate_vault":
-        return vault.validate()
-    if name == "search_all":
-        return vault.search_all(str(arguments.get("query", "")))
-    raise VaultError(f"unknown tool: {name}")
+def _write_tool(
+    name: str,
+    description: str,
+    *,
+    identifier: bool = False,
+    data: bool = True,
+    optional_data: bool = False,
+    content: bool = False,
+) -> dict[str, Any]:
+    properties: dict[str, Any] = {"expectedRevision": {"type": "integer"}}
+    required: list[str] = []
+    if data:
+        properties["data"] = {"type": "object"}
+        if not optional_data:
+            required.append("data")
+    if identifier:
+        properties["id"] = {"type": "string"}
+        required.append("id")
+    if content:
+        properties["content"] = {"type": "string"}
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": False,
+        },
+    }
+
+
+WRITE_TOOLS: list[dict[str, Any]] = [
+    _write_tool("create_person", "Create a person. An id is generated if omitted."),
+    _write_tool("update_person", "Update fields of one person.", identifier=True),
+    _write_tool("delete_person", "Delete a person and cascade relation/event references.", identifier=True, data=False),
+    _write_tool("add_relationship", "Create a parent-child or spouse relationship."),
+    _write_tool("update_relationship", "Update fields of one relationship.", identifier=True),
+    _write_tool("delete_relationship", "Delete one relationship.", identifier=True, data=False),
+    _write_tool("add_event", "Create a timeline event."),
+    _write_tool("update_event", "Update fields of one timeline event.", identifier=True),
+    _write_tool("delete_event", "Delete one timeline event.", identifier=True, data=False),
+    _write_tool("add_source", "Create a source."),
+    _write_tool("update_source", "Update fields of one source.", identifier=True),
+    _write_tool("delete_source", "Delete a source and remove all references to it.", identifier=True, data=False),
+    _write_tool(
+        "create_dossier",
+        "Create a Markdown dossier and its metadata; content defaults to an empty string.",
+        content=True,
+    ),
+    _write_tool(
+        "update_dossier",
+        "Update dossier metadata and/or Markdown content in one revision.",
+        identifier=True,
+        optional_data=True,
+        content=True,
+    ),
+    _write_tool("delete_dossier", "Delete a dossier and its Markdown file (backup is kept).", identifier=True, data=False),
+]
+
+TOOLS: list[dict[str, Any]] = READ_TOOLS
+
+
+def allowed_tools(allow_write: bool) -> list[dict[str, Any]]:
+    return READ_TOOLS + WRITE_TOOLS if allow_write else READ_TOOLS
+
+
+def _identity(result: dict[str, Any]) -> tuple[str, str]:
+    for key, kind in (
+        ("person", "person"),
+        ("relationship", "relationship"),
+        ("event", "event"),
+        ("source", "source"),
+        ("dossier", "dossier"),
+    ):
+        value = result.get(key)
+        if isinstance(value, dict) and isinstance(value.get("id"), str):
+            return kind, value["id"]
+    deleted = result.get("deleted")
+    if isinstance(deleted, dict):
+        return str(deleted.get("type", "unknown")), str(deleted.get("id", ""))
+    return "unknown", ""
+
+
+def call_tool(
+    vault: Vault,
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    allow_write: bool = False,
+    audit: bool = False,
+) -> Any:
+    read_names = {tool["name"] for tool in READ_TOOLS}
+    write_names = {tool["name"] for tool in WRITE_TOOLS}
+
+    if name in read_names:
+        if name == "get_vault_info":
+            return vault.get_info()
+        if name == "list_people":
+            return vault.list_people()
+        if name == "get_person":
+            return vault.get_person(str(arguments.get("id", "")))
+        if name == "search_people":
+            return vault.search_people(str(arguments.get("query", "")))
+        if name == "list_relationships":
+            return vault.list_relationships()
+        if name == "list_events":
+            person_id = arguments.get("personId")
+            return vault.list_events(str(person_id) if person_id is not None else None)
+        if name == "list_sources":
+            return vault.list_sources()
+        if name == "list_dossiers":
+            return vault.list_dossiers()
+        if name == "get_dossier":
+            return vault.get_dossier(str(arguments.get("id", "")))
+        if name == "search_dossiers":
+            return vault.search_dossiers(str(arguments.get("query", "")))
+        if name == "validate_vault":
+            return vault.validate()
+        if name == "search_all":
+            return vault.search_all(str(arguments.get("query", "")))
+
+    if name not in write_names or not allow_write:
+        raise VaultError(f"unknown tool: {name}")
+
+    data = arguments.get("data")
+    expected = arguments.get("expectedRevision")
+    if data is not None and not isinstance(data, dict):
+        raise VaultError("data must be an object")
+    if expected is not None and (not isinstance(expected, int) or isinstance(expected, bool)):
+        raise VaultError("expectedRevision must be an integer")
+
+    if name == "create_person":
+        result = vault.create_person(data, expected)
+    elif name == "update_person":
+        result = vault.update_person(str(arguments.get("id", "")), data, expected)
+    elif name == "delete_person":
+        result = vault.delete_person(str(arguments.get("id", "")), expected)
+    elif name == "add_relationship":
+        result = vault.create_relationship(data, expected)
+    elif name == "update_relationship":
+        result = vault.update_relationship(
+            str(arguments.get("id", "")), data, expected
+        )
+    elif name == "delete_relationship":
+        result = vault.delete_relationship(str(arguments.get("id", "")), expected)
+    elif name == "add_event":
+        result = vault.create_event(data, expected)
+    elif name == "update_event":
+        result = vault.update_event(str(arguments.get("id", "")), data, expected)
+    elif name == "delete_event":
+        result = vault.delete_event(str(arguments.get("id", "")), expected)
+    elif name == "add_source":
+        result = vault.create_source(data, expected)
+    elif name == "update_source":
+        result = vault.update_source(str(arguments.get("id", "")), data, expected)
+    elif name == "delete_source":
+        result = vault.delete_source(str(arguments.get("id", "")), expected)
+    elif name == "create_dossier":
+        content = arguments.get("content", "")
+        if not isinstance(content, str):
+            raise VaultError("content must be a string")
+        metadata = vault.create_dossier(data, content, expected)
+        revision = vault.load_index()["revision"]
+        result = {"revision": revision, "dossier": metadata}
+    elif name == "update_dossier":
+        content = arguments.get("content")
+        if content is not None and not isinstance(content, str):
+            raise VaultError("content must be a string")
+        if data is None and content is None:
+            raise VaultError("update_dossier requires data and/or content")
+        result = vault.update_dossier(
+            str(arguments.get("id", "")),
+            fields=data,
+            content=content,
+            expected_revision=expected,
+        )
+    elif name == "delete_dossier":
+        result = vault.delete_dossier(str(arguments.get("id", "")), expected)
+    else:  # pragma: no cover - guarded above
+        raise VaultError(f"unknown tool: {name}")
+
+    if audit and isinstance(result, dict) and isinstance(result.get("revision"), int):
+        kind, object_id = _identity(result)
+        try:
+            append_audit(
+                vault,
+                client="mcp",
+                operation=name,
+                object_type=kind,
+                object_id=object_id,
+                revision=result["revision"],
+            )
+        except VaultError as exc:
+            result = dict(result)
+            result["auditWarning"] = str(exc)
+    return result
 
 
 def run_mcp(
@@ -140,16 +311,20 @@ def run_mcp(
     *,
     input_stream: TextIO | None = None,
     output_stream: TextIO | None = None,
+    allow_write: bool = False,
+    audit: bool = False,
 ) -> None:
-    """Run the MCP stdio loop. Phase 1 exposes read-only tools."""
+    """Run the MCP stdio loop with read/write tools per the process mode."""
     source = input_stream or sys.stdin
     sink = output_stream or sys.stdout
     vault = Vault(vault_path)
+    tools = allowed_tools(allow_write)
 
     def send(message: dict[str, Any]) -> None:
         sink.write(json.dumps(message, ensure_ascii=False) + "\n")
         sink.flush()
 
+    mode_text = "Read/write mode via --allow-write." if allow_write else "Read-only mode."
     for raw_line in source:
         line = raw_line.strip()
         if not line:
@@ -179,8 +354,9 @@ def run_mcp(
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": "family-vault", "version": __version__},
                         "instructions": (
-                            "Local Family Vault Phase 1. Tools are read-only. "
-                            "No network access is used."
+                            f"Local Family Vault. {mode_text} "
+                            "Write tools, when enabled, are explicit, validate before saving, "
+                            "and accept expectedRevision for safe concurrency. No network access is used."
                         ),
                     },
                 }
@@ -189,7 +365,7 @@ def run_mcp(
         if method in ("notifications/initialized", "notifications/cancelled"):
             continue
         if method == "tools/list":
-            send({"jsonrpc": "2.0", "id": message_id, "result": {"tools": TOOLS}})
+            send({"jsonrpc": "2.0", "id": message_id, "result": {"tools": tools}})
             continue
         if method == "tools/call":
             name = params.get("name", "")
@@ -197,7 +373,13 @@ def run_mcp(
             if not isinstance(arguments, dict):
                 arguments = {}
             try:
-                result = call_tool(vault, name, arguments)
+                result = call_tool(
+                    vault,
+                    name,
+                    arguments,
+                    allow_write=allow_write,
+                    audit=audit,
+                )
                 send(
                     {
                         "jsonrpc": "2.0",
@@ -238,17 +420,29 @@ def run_mcp(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="family-vault-mcp",
-        description="Read-only MCP server for Family Vault Phase 1.",
+        description="Local MCP server for Family Vault (read-only by default).",
     )
     parser.add_argument("--vault", required=True, help="vault directory")
     parser.add_argument(
         "--read-only",
         action="store_true",
-        help="accepted for forward compatibility; Phase 1 MCP is read-only",
+        help="explicitly disable writes (default mode)",
+    )
+    parser.add_argument(
+        "--allow-write",
+        action="store_true",
+        help="enable write tools",
+    )
+    parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="append local metadata-only audit entries on writes",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args(argv)
-    run_mcp(args.vault)
+    if args.read_only and args.allow_write:
+        parser.error("--read-only and --allow-write cannot be used together")
+    run_mcp(args.vault, allow_write=args.allow_write, audit=args.audit)
     return 0
 
 

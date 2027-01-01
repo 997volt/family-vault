@@ -1,4 +1,9 @@
-"""Read-only CLI for Family Vault Phase 1."""
+"""CLI for Family Vault.
+
+Reads are available by default. Writes require the explicit ``--allow-write``
+flag; ``--read-only`` remains accepted and blocks writes. No network access is
+used.
+"""
 from __future__ import annotations
 
 import argparse
@@ -7,19 +12,81 @@ import sys
 from typing import Any
 
 from . import __version__
+from .audit import append_audit
 from .storage import Vault, VaultError
+
+WRITE_COMMANDS = {
+    "create-person": "create_person",
+    "update-person": "update_person",
+    "delete-person": "delete_person",
+    "add-relationship": "add_relationship",
+    "update-relationship": "update_relationship",
+    "delete-relationship": "delete_relationship",
+    "add-event": "add_event",
+    "update-event": "update_event",
+    "delete-event": "delete_event",
+    "add-source": "add_source",
+    "update-source": "update_source",
+    "delete-source": "delete_source",
+    "create-dossier": "create_dossier",
+    "update-dossier": "update_dossier",
+    "delete-dossier": "delete_dossier",
+}
 
 
 def print_json(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
+def load_payload(raw: str | None) -> dict[str, Any]:
+    if raw is None:
+        raise VaultError("--data is required")
+    source = sys.stdin.read() if raw == "-" else raw
+    try:
+        value = json.loads(source)
+    except json.JSONDecodeError as exc:
+        raise VaultError(f"--data is not valid JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise VaultError("--data must be a JSON object")
+    return value
+
+
+def add_write_arguments(
+    parser: argparse.ArgumentParser,
+    *,
+    identifier: bool = False,
+    data: bool = False,
+    data_required: bool = True,
+    content: bool = False,
+    content_default: str | None = None,
+) -> None:
+    if identifier:
+        parser.add_argument("--id", required=True, help="object id")
+    if data:
+        parser.add_argument(
+            "--data",
+            required=data_required,
+            help="JSON object; use '-' to read it from stdin",
+        )
+    if content:
+        parser.add_argument(
+            "--content",
+            default=content_default,
+            help="Markdown content as a string",
+        )
+    parser.add_argument(
+        "--expected-revision",
+        type=int,
+        help="expected family-vault.json revision (optimistic concurrency)",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="family-vault",
         description=(
-            "Read-only Family Vault Phase 1 CLI. All commands read the vault; "
-            "vault creation/editing will be exposed by later phases."
+            "Local Family Vault CLI. Reading is always available; writing "
+            "requires --allow-write. No network access is used."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -27,10 +94,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--read-only",
         action="store_true",
-        help="accepted for forward compatibility; Phase 1 commands are read-only",
+        help="explicitly disable writes (default mode)",
+    )
+    parser.add_argument(
+        "--allow-write",
+        action="store_true",
+        help="enable write commands",
+    )
+    parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="append local metadata-only entries to audit/agent-log.jsonl on writes",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    # Read commands
     subparsers.add_parser("info", help="show vault metadata and counts")
     subparsers.add_parser("list", help="list people")
     get = subparsers.add_parser("get", help="show one person")
@@ -47,8 +125,122 @@ def build_parser() -> argparse.ArgumentParser:
     document = subparsers.add_parser("document", help="show one dossier and its Markdown")
     document.add_argument("id")
     subparsers.add_parser("validate", help="validate the vault")
-    subparsers.add_parser("mcp", help="run the read-only MCP server over stdio")
+    subparsers.add_parser("mcp", help="run the MCP stdio server")
+
+    # Write commands
+    create_person = subparsers.add_parser("create-person", help="create a person (write)")
+    add_write_arguments(create_person, data=True)
+    update_person = subparsers.add_parser("update-person", help="update a person (write)")
+    add_write_arguments(update_person, identifier=True, data=True)
+    delete_person = subparsers.add_parser("delete-person", help="delete a person (write)")
+    add_write_arguments(delete_person, identifier=True)
+
+    add_relationship = subparsers.add_parser("add-relationship", help="create a relationship (write)")
+    add_write_arguments(add_relationship, data=True)
+    update_relationship = subparsers.add_parser(
+        "update-relationship", help="update a relationship (write)"
+    )
+    add_write_arguments(update_relationship, identifier=True, data=True)
+    delete_relationship = subparsers.add_parser(
+        "delete-relationship", help="delete a relationship (write)"
+    )
+    add_write_arguments(delete_relationship, identifier=True)
+
+    add_event = subparsers.add_parser("add-event", help="create a timeline event (write)")
+    add_write_arguments(add_event, data=True)
+    update_event = subparsers.add_parser("update-event", help="update a timeline event (write)")
+    add_write_arguments(update_event, identifier=True, data=True)
+    delete_event = subparsers.add_parser("delete-event", help="delete a timeline event (write)")
+    add_write_arguments(delete_event, identifier=True)
+
+    add_source = subparsers.add_parser("add-source", help="create a source (write)")
+    add_write_arguments(add_source, data=True)
+    update_source = subparsers.add_parser("update-source", help="update a source (write)")
+    add_write_arguments(update_source, identifier=True, data=True)
+    delete_source = subparsers.add_parser("delete-source", help="delete a source (write)")
+    add_write_arguments(delete_source, identifier=True)
+
+    create_dossier = subparsers.add_parser("create-dossier", help="create a Markdown dossier (write)")
+    add_write_arguments(create_dossier, data=True, content=True, content_default="")
+    update_dossier = subparsers.add_parser("update-dossier", help="update dossier metadata/content (write)")
+    add_write_arguments(
+        update_dossier,
+        identifier=True,
+        data=True,
+        data_required=False,
+        content=True,
+        content_default=None,
+    )
+    delete_dossier = subparsers.add_parser("delete-dossier", help="delete a dossier and its file (write)")
+    add_write_arguments(delete_dossier, identifier=True)
     return parser
+
+
+def _identity(result: dict[str, Any]) -> tuple[str, str]:
+    for key, kind in (
+        ("person", "person"),
+        ("relationship", "relationship"),
+        ("event", "event"),
+        ("source", "source"),
+        ("dossier", "dossier"),
+    ):
+        value = result.get(key)
+        if isinstance(value, dict) and isinstance(value.get("id"), str):
+            return kind, value["id"]
+    deleted = result.get("deleted")
+    if isinstance(deleted, dict):
+        return str(deleted.get("type", "unknown")), str(deleted.get("id", ""))
+    return "unknown", ""
+
+
+def dispatch_write(vault: Vault, command: str, args: argparse.Namespace) -> dict[str, Any]:
+    if command == "create-person":
+        return vault.create_person(load_payload(args.data), args.expected_revision)
+    if command == "update-person":
+        return vault.update_person(args.id, load_payload(args.data), args.expected_revision)
+    if command == "delete-person":
+        return vault.delete_person(args.id, args.expected_revision)
+    if command == "add-relationship":
+        return vault.create_relationship(load_payload(args.data), args.expected_revision)
+    if command == "update-relationship":
+        return vault.update_relationship(
+            args.id, load_payload(args.data), args.expected_revision
+        )
+    if command == "delete-relationship":
+        return vault.delete_relationship(args.id, args.expected_revision)
+    if command == "add-event":
+        return vault.create_event(load_payload(args.data), args.expected_revision)
+    if command == "update-event":
+        return vault.update_event(args.id, load_payload(args.data), args.expected_revision)
+    if command == "delete-event":
+        return vault.delete_event(args.id, args.expected_revision)
+    if command == "add-source":
+        return vault.create_source(load_payload(args.data), args.expected_revision)
+    if command == "update-source":
+        return vault.update_source(args.id, load_payload(args.data), args.expected_revision)
+    if command == "delete-source":
+        return vault.delete_source(args.id, args.expected_revision)
+    if command == "create-dossier":
+        metadata = vault.create_dossier(
+            load_payload(args.data),
+            args.content if args.content is not None else "",
+            args.expected_revision,
+        )
+        revision = vault.load_index()["revision"]
+        return {"revision": revision, "dossier": metadata}
+    if command == "update-dossier":
+        data = load_payload(args.data) if args.data is not None else None
+        if data is None and args.content is None:
+            raise VaultError("update-dossier requires --data and/or --content")
+        return vault.update_dossier(
+            args.id,
+            fields=data,
+            content=args.content,
+            expected_revision=args.expected_revision,
+        )
+    if command == "delete-dossier":
+        return vault.delete_dossier(args.id, args.expected_revision)
+    raise VaultError(f"unknown write command: {command}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,8 +248,44 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.vault:
         parser.error("--vault is required")
+    if args.read_only and args.allow_write:
+        print(
+            json.dumps(
+                {"error": "--read-only and --allow-write cannot be used together"},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 1
+    if args.command in WRITE_COMMANDS and not args.allow_write:
+        print(
+            json.dumps(
+                {"error": f"write command requires --allow-write: {args.command}"},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 1
     vault = Vault(args.vault)
     try:
+        if args.command in WRITE_COMMANDS:
+            result = dispatch_write(vault, args.command, args)
+            if args.audit:
+                kind, object_id = _identity(result)
+                try:
+                    append_audit(
+                        vault,
+                        client="cli",
+                        operation=WRITE_COMMANDS[args.command],
+                        object_type=kind,
+                        object_id=object_id,
+                        revision=result["revision"],
+                    )
+                except VaultError as exc:
+                    result = dict(result)
+                    result["auditWarning"] = str(exc)
+            print_json(result)
+            return 0
         if args.command == "info":
             print_json(vault.get_info())
         elif args.command == "list":
@@ -85,7 +313,11 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "mcp":
             from .mcp import run_mcp
 
-            run_mcp(args.vault)
+            run_mcp(
+                args.vault,
+                allow_write=args.allow_write,
+                audit=args.audit,
+            )
         else:  # pragma: no cover - argparse prevents this
             parser.error(f"unknown command: {args.command}")
         return 0

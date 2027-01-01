@@ -702,3 +702,383 @@ class Vault:
                     pass
                 raise
             return metadata
+
+    # ------------------------------------------------------------------
+    # Phase 4: high-level mutations used by CLI and MCP
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _find_item(
+        items: list[dict[str, Any]], item_id: str, kind: str
+    ) -> dict[str, Any]:
+        for item in items:
+            if item.get("id") == item_id:
+                return item
+        raise VaultError(f"{kind} not found: {item_id}")
+
+    @staticmethod
+    def _generate_id(index: dict[str, Any], key: str, prefix: str) -> str:
+        existing = {
+            item.get("id") for item in index.get(key, []) if isinstance(item, dict)
+        }
+        while True:
+            candidate = new_id(prefix)
+            if candidate not in existing:
+                return candidate
+
+    def _load_for_write(
+        self, expected_revision: int | None
+    ) -> tuple[dict[str, Any], int]:
+        if expected_revision is not None and not _is_int(expected_revision):
+            raise VaultError("expectedRevision must be an integer")
+        index = self.load_index()
+        if expected_revision is not None and expected_revision != index["revision"]:
+            raise RevisionConflict(
+                f"index revision conflict: expected {expected_revision!r}, "
+                f"on disk {index['revision']!r}"
+            )
+        return index, index["revision"]
+
+    @staticmethod
+    def _update_fields(
+        fields: Any,
+        kind: str,
+        forbidden: tuple[str, ...] = ("id",),
+    ) -> dict[str, Any]:
+        if not isinstance(fields, dict):
+            raise VaultError(f"{kind} fields must be an object")
+        cleaned = dict(fields)
+        for key in forbidden:
+            if key in cleaned:
+                raise VaultError(f"cannot update {kind} field {key!r} directly")
+        if not cleaned:
+            raise VaultError(f"no {kind} fields to update")
+        return cleaned
+
+    def _create_item(
+        self,
+        key: str,
+        prefix: str,
+        kind: str,
+        data: Any,
+        expected_revision: int | None,
+    ) -> dict[str, Any]:
+        if not isinstance(data, dict):
+            raise VaultError(f"{kind} data must be an object")
+        index, base = self._load_for_write(expected_revision)
+        payload = dict(data)
+        if not payload.get("id"):
+            payload["id"] = self._generate_id(index, key, prefix)
+        index[key].append(payload)
+        saved = self.save_index(index, expected_revision=base)
+        item = self._find_item(saved[key], str(payload["id"]), kind)
+        return {"revision": saved["revision"], kind: item}
+
+    def _update_item(
+        self,
+        key: str,
+        kind: str,
+        item_id: str,
+        fields: Any,
+        expected_revision: int | None,
+        before_update: Any = None,
+    ) -> dict[str, Any]:
+        cleaned = self._update_fields(fields, kind)
+        index, base = self._load_for_write(expected_revision)
+        item = self._find_item(index[key], item_id, kind)
+        if before_update is not None:
+            before_update(item, cleaned)
+        item.update(cleaned)
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            kind: self._find_item(saved[key], item_id, kind),
+        }
+
+    def _delete_item(
+        self,
+        key: str,
+        kind: str,
+        item_id: str,
+        expected_revision: int | None,
+    ) -> dict[str, Any]:
+        index, base = self._load_for_write(expected_revision)
+        item = self._find_item(index[key], item_id, kind)
+        index[key] = [entry for entry in index[key] if entry is not item]
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "deleted": {"type": kind, "id": item_id},
+        }
+
+    def create_person(
+        self, data: Any, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        """Create a person; an id is generated when omitted."""
+        return self._create_item("people", "p", "person", data, expected_revision)
+
+    def update_person(
+        self,
+        person_id: str,
+        fields: Any,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Update selected person fields; nested life events are replaced whole."""
+        return self._update_item(
+            "people", "person", person_id, fields, expected_revision
+        )
+
+    def delete_person(
+        self, person_id: str, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        """Delete a person and relations/events/subject references that point at them.
+
+        Dossiers themselves remain, with their ``subjectIds`` filtered.
+        """
+        index, base = self._load_for_write(expected_revision)
+        person = self._find_item(index["people"], person_id, "person")
+        index["people"] = [item for item in index["people"] if item is not person]
+        index["relationships"] = [
+            relationship
+            for relationship in index["relationships"]
+            if not (
+                relationship.get("type") == "parent-child"
+                and (relationship.get("parent") == person_id or relationship.get("child") == person_id)
+            )
+            and not (
+                relationship.get("type") == "spouse"
+                and (relationship.get("personA") == person_id or relationship.get("personB") == person_id)
+            )
+        ]
+        index["events"] = [
+            event for event in index["events"] if event.get("personId") != person_id
+        ]
+        for dossier in index["dossiers"]:
+            dossier["subjectIds"] = [
+                subject_id
+                for subject_id in dossier.get("subjectIds", [])
+                if subject_id != person_id
+            ]
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "deleted": {"type": "person", "id": person_id},
+        }
+
+    def create_relationship(
+        self, data: Any, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        return self._create_item(
+            "relationships", "r", "relationship", data, expected_revision
+        )
+
+    def update_relationship(
+        self,
+        relationship_id: str,
+        fields: Any,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        def prepare(item: dict[str, Any], cleaned: dict[str, Any]) -> None:
+            old_type = item.get("type")
+            new_type = cleaned.get("type", old_type)
+            if new_type != old_type:
+                if new_type == "parent-child":
+                    for key in ("personA", "personB", "status"):
+                        item.pop(key, None)
+                elif new_type == "spouse":
+                    for key in ("parent", "child", "qualifier"):
+                        item.pop(key, None)
+
+        return self._update_item(
+            "relationships",
+            "relationship",
+            relationship_id,
+            fields,
+            expected_revision,
+            before_update=prepare,
+        )
+
+    def delete_relationship(
+        self, relationship_id: str, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        return self._delete_item(
+            "relationships",
+            "relationship",
+            relationship_id,
+            expected_revision,
+        )
+
+    def create_event(
+        self, data: Any, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        return self._create_item("events", "e", "event", data, expected_revision)
+
+    def update_event(
+        self,
+        event_id: str,
+        fields: Any,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        return self._update_item("events", "event", event_id, fields, expected_revision)
+
+    def delete_event(
+        self, event_id: str, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        return self._delete_item("events", "event", event_id, expected_revision)
+
+    def create_source(
+        self, data: Any, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        return self._create_item("sources", "s", "source", data, expected_revision)
+
+    def update_source(
+        self,
+        source_id: str,
+        fields: Any,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        return self._update_item("sources", "source", source_id, fields, expected_revision)
+
+    def delete_source(
+        self, source_id: str, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        """Delete a source and remove all source references to it."""
+        index, base = self._load_for_write(expected_revision)
+        source = self._find_item(index["sources"], source_id, "source")
+        index["sources"] = [item for item in index["sources"] if item is not source]
+        for collection in ("people", "relationships", "events", "dossiers"):
+            for item in index[collection]:
+                item["sources"] = [
+                    reference
+                    for reference in item.get("sources", [])
+                    if reference != source_id
+                ]
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "deleted": {"type": "source", "id": source_id},
+        }
+
+    def update_dossier(
+        self,
+        dossier_id: str,
+        *,
+        fields: Any = None,
+        content: str | None = None,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Update dossier metadata and/or Markdown content in one revision."""
+        if fields is not None and not isinstance(fields, dict):
+            raise VaultError("dossier fields must be an object")
+        if content is not None and not isinstance(content, str):
+            raise VaultError("dossier content must be a string")
+        cleaned: dict[str, Any] | None = None
+        if fields:
+            cleaned = self._update_fields(
+                fields,
+                "dossier",
+                ("id", "file", "contentHash", "sizeBytes", "content"),
+            )
+        elif fields is not None:
+            cleaned = {}
+        if not cleaned and content is None:
+            raise VaultError("no dossier fields or content to update")
+        if expected_revision is not None and not _is_int(expected_revision):
+            raise VaultError("expectedRevision must be an integer")
+        with self._lock():
+            index = self.load_index()
+            current_revision = index["revision"]
+            base = (
+                expected_revision
+                if expected_revision is not None
+                else current_revision
+            )
+            if base != current_revision:
+                raise RevisionConflict(
+                    f"index revision conflict: expected {base!r}, "
+                    f"on disk {current_revision!r}"
+                )
+            metadata = self._find_dossier(index, dossier_id)
+            path = self._dossier_path(metadata)
+            previous_bytes: bytes | None = None
+            file_changed = False
+            try:
+                if content is not None:
+                    if not path.is_file():
+                        raise VaultError(f"dossier file not found: {metadata['file']}")
+                    try:
+                        previous_bytes = path.read_bytes()
+                    except OSError as exc:
+                        raise VaultError(f"cannot read dossier file: {exc}") from exc
+                    self._backup_dossier(path, dossier_id)
+                    _atomic_write_text(path, content)
+                    file_changed = True
+                    metadata["contentHash"] = content_hash(content)
+                    metadata["sizeBytes"] = content_size(content)
+                if cleaned:
+                    metadata.update(cleaned)
+                now = utc_now()
+                metadata["file"] = dossier_file(dossier_id)
+                metadata["updatedAt"] = now
+                index["revision"] = current_revision + 1
+                index["meta"]["updatedAt"] = now
+                self._validate_for_save(index)
+                self._write_index_file(index)
+            except Exception:
+                if file_changed and previous_bytes is not None:
+                    try:
+                        _atomic_write_bytes(path, previous_bytes)
+                    except OSError:
+                        pass
+                raise
+            return {"revision": index["revision"], "dossier": metadata}
+
+    def delete_dossier(
+        self, dossier_id: str, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        """Delete a dossier's Markdown file and metadata; a backup is kept."""
+        if expected_revision is not None and not _is_int(expected_revision):
+            raise VaultError("expectedRevision must be an integer")
+        with self._lock():
+            index = self.load_index()
+            current_revision = index["revision"]
+            base = (
+                expected_revision
+                if expected_revision is not None
+                else current_revision
+            )
+            if base != current_revision:
+                raise RevisionConflict(
+                    f"index revision conflict: expected {base!r}, "
+                    f"on disk {current_revision!r}"
+                )
+            metadata = self._find_dossier(index, dossier_id)
+            path = self._dossier_path(metadata)
+            if not path.is_file():
+                raise VaultError(f"dossier file not found: {metadata['file']}")
+            try:
+                previous_bytes = path.read_bytes()
+            except OSError as exc:
+                raise VaultError(f"cannot read dossier file: {exc}") from exc
+            self._backup_dossier(path, dossier_id)
+            try:
+                path.unlink()
+            except OSError as exc:
+                raise VaultError(f"cannot delete dossier file: {exc}") from exc
+            index["dossiers"] = [
+                dossier for dossier in index["dossiers"] if dossier is not metadata
+            ]
+            index["revision"] = current_revision + 1
+            index["meta"]["updatedAt"] = utc_now()
+            try:
+                self._validate_for_save(index)
+                self._write_index_file(index)
+            except Exception:
+                try:
+                    _atomic_write_bytes(path, previous_bytes)
+                except OSError:
+                    pass
+                raise
+            return {
+                "revision": index["revision"],
+                "deleted": {"type": "dossier", "id": dossier_id},
+            }
