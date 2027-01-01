@@ -175,6 +175,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("list-research", help="list research questions")
     document = subparsers.add_parser("document", help="show one dossier and its Markdown")
     document.add_argument("id")
+    export_csv = subparsers.add_parser("export-csv", help="export people, relationships or sources as CSV")
+    export_csv.add_argument("--kind", required=True, choices=("people", "relationships", "sources"))
+    subparsers.add_parser("export-gedcom", help="export a basic GEDCOM file")
     subparsers.add_parser("export-index", help="print the raw vault index JSON")
     subparsers.add_parser("validate", help="validate the vault")
     subparsers.add_parser("mcp", help="run the MCP stdio server")
@@ -500,6 +503,10 @@ def main(argv: list[str] | None = None) -> int:
             print_json(vault.list_research())
         elif args.command == "document":
             print_json(vault.get_dossier(args.id))
+        elif args.command == "export-csv":
+            print_json({"kind": args.kind, "content": vault.export_csv(args.kind)})
+        elif args.command == "export-gedcom":
+            print_json({"content": vault.export_gedcom()})
         elif args.command == "export-index":
             print_json(vault.export_index_data())
         elif args.command == "validate":

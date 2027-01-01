@@ -107,6 +107,21 @@ READ_TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "export_csv",
+        "description": "Export people, relationships or sources as CSV text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"kind": {"type": "string", "enum": ["people", "relationships", "sources"]}},
+            "required": ["kind"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "export_gedcom",
+        "description": "Export a basic GEDCOM file (individuals and family links).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "export_index",
         "description": "Return the raw vault index JSON for diagnostics/export.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -351,6 +366,10 @@ def call_tool(
             return vault.validate()
         if name == "search_all":
             return vault.search_all(str(arguments.get("query", "")))
+        if name == "export_csv":
+            return {"kind": str(arguments.get("kind", "")), "content": vault.export_csv(str(arguments.get("kind", "")))}
+        if name == "export_gedcom":
+            return {"content": vault.export_gedcom()}
         if name == "export_index":
             return vault.export_index_data()
 

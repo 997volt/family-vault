@@ -965,6 +965,203 @@
     }
   }
 
+  function renderDataView() {
+    return `<div class="panel"><div class="panel-head"><h2>Dane</h2><span class="muted">CSV / GEDCOM</span></div>
+      <div class="data-grid">
+        <article class="data-card">
+          <h3>Import struktur</h3>
+          <p>Zaimportuj osoby, relacje lub źródła z CSV albo podstawowe osoby i relacje z GEDCOM. Błędne wiersze zostaną opisane w raporcie, a poprawne trafią do jednej zmiany.</p>
+          <button type="button" class="primary" data-action="import-structured">Wybierz plik CSV/GEDCOM</button>
+        </article>
+        <article class="data-card">
+          <h3>Eksport struktur</h3>
+          <p>Pobierz bieżące dane z pamięci sesji: osoby, relacje i źródła jako CSV albo podstawowy GEDCOM z osobami i rodzinami.</p>
+          <div class="inline-actions">
+            <button type="button" class="small" data-action="export-structured" data-kind="people">CSV osób</button>
+            <button type="button" class="small" data-action="export-structured" data-kind="relationships">CSV relacji</button>
+            <button type="button" class="small" data-action="export-structured" data-kind="sources">CSV źródeł</button>
+            <button type="button" class="small" data-action="export-gedcom">GEDCOM</button>
+          </div>
+        </article>
+      </div>
+    </div>`;
+  }
+
+  function openStructuredImportDialog() {
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><span>Format danych</span>
+          <select id="st_kind">
+            <option value="people">CSV — osoby</option>
+            <option value="relationships">CSV — relacje</option>
+            <option value="sources">CSV — źródła</option>
+            <option value="gedcom">GEDCOM — osoby i rodziny</option>
+          </select>
+        </div>
+        <div class="field full"><span>Plik</span>
+          <input id="st_file" type="file" accept=".csv,.tsv,.txt,.ged,.gedcom,text/csv,text/plain">
+        </div>
+      </div>
+      <p class="field-note">CSV: nagłówek w pierwszym wierszu, separatory przecinek/średnik/tab. GEDCOM: podstawowe INDI/FAM (HUSB/WIFE/CHIL).</p>`;
+    openEditor(formShell("Import struktur", body, "Importuj"));
+    $("dialogSave").addEventListener("click", async () => {
+      const kind = textValue("st_kind");
+      const input = $("st_file");
+      const file = input && input.files ? input.files[0] : null;
+      if (!file) {
+        window.alert("Wybierz plik do importu.");
+        return;
+      }
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const text = Core.decodeUtf8(bytes);
+        closeEditor();
+        importStructured(kind, text);
+      } catch (error) {
+        window.alert("Nie udało się odczytać pliku: " + error.message);
+      }
+    });
+  }
+
+  function exportStructured(kind) {
+    try {
+      const text = Core.exportCsv(state.vault.index, kind);
+      const filename = `family-vault-${kind}.csv`;
+      downloadText(text, filename, "text/csv;charset=utf-8");
+      toast(`Pobrano ${filename}.`);
+    } catch (error) {
+      window.alert("Nie udało się wyeksportować CSV: " + error.message);
+    }
+  }
+
+  function exportGedcomDownload() {
+    try {
+      const text = Core.exportGedcom(state.vault.index);
+      downloadText(text, "family-vault.ged", "application/x-gedcom;charset=utf-8");
+      toast("Pobrano family-vault.ged.");
+    } catch (error) {
+      window.alert("Nie udało się wyeksportować GEDCOM: " + error.message);
+    }
+  }
+
+  function importStructured(kind, text) {
+    try {
+      let report;
+      if (kind === "gedcom") {
+        report = importGedcomIntoState(text);
+      } else {
+        report = importCsvIntoState(kind, text);
+      }
+      if (report.imported > 0) afterEdit();
+      const details = [];
+      if (report.errors && report.errors.length) {
+        details.push(`<p>Pominięte wiersze (${report.errors.length}):</p><ul>${report.errors.slice(0, 50).map((error) => `<li>${esc(error)}</li>`).join("")}</ul>`);
+      }
+      if (report.skipped && report.skipped.length) {
+        details.push(`<p>Pominięte rodziny GEDCOM: ${esc(report.skipped.join(", "))}</p>`);
+      }
+      showReportDialog("Raport importu", `<p>Zaimportowano: <strong>${report.imported}</strong>${report.summary ? ` — ${esc(report.summary)}` : ""}.</p>${details.join("")}`);
+    } catch (error) {
+      window.alert("Import nie powiódł się: " + error.message);
+    }
+  }
+
+  function importCsvIntoState(kind, text) {
+    const key = kind === "people" ? "people" : kind === "relationships" ? "relationships" : kind === "sources" ? "sources" : "";
+    if (!key) throw new Error("nieznany typ CSV");
+    const prefix = { people: "p", relationships: "r", sources: "s" }[key];
+    const parsed = Core.parseCsv(text);
+    const index = state.vault.index;
+    const errors = [];
+    const importedIds = [];
+    for (const row of parsed.rows) {
+      let record;
+      try {
+        record = Core.csvRecord(kind, row);
+      } catch (error) {
+        errors.push(`linia ${row._line}: ${error.message}`);
+        continue;
+      }
+      if (!record.id) record.id = uniqueId(prefix);
+      index[key].push(record);
+      const validation = Core.validateIndex(index, fileTexts(), state.vault.hashes);
+      if (!validation.ok) {
+        index[key].pop();
+        errors.push(`linia ${row._line}: ${validation.errors[0] || "błąd walidacji"}`);
+        continue;
+      }
+      importedIds.push(record.id);
+    }
+    return { imported: importedIds.length, errors, ids: importedIds };
+  }
+
+  function importGedcomIntoState(text) {
+    const parsed = Core.parseGedcom(text);
+    const index = state.vault.index;
+    const beforePeople = index.people.length;
+    const beforeRelationships = index.relationships.length;
+    const xrefToId = new Map();
+    const skipped = [];
+    try {
+      for (const person of parsed.people) {
+        const id = uniqueId("p");
+        xrefToId.set(person.xref, id);
+        const names = person.names || [];
+        const displayName = names.length
+          ? names[0].replace(/\//g, " ").replace(/\s+/g, " ").trim() || "NN"
+          : "NN";
+        index.people.push(Core.normalizePerson({
+          id,
+          displayName,
+          altNames: names.slice(1),
+          sex: person.sex,
+          birth: person.birth,
+          death: person.death,
+          burial: person.burial,
+          notes: (person.notes || []).join("\n"),
+        }));
+      }
+      for (const family of parsed.families) {
+        const husband = family.husb && family.husb.length ? xrefToId.get(family.husb[0]) : null;
+        const wife = family.wife && family.wife.length ? xrefToId.get(family.wife[0]) : null;
+        if (husband && wife) {
+          index.relationships.push(Core.normalizeRelationship({
+            id: uniqueId("r"),
+            type: "spouse",
+            personA: husband,
+            personB: wife,
+          }));
+        }
+        const children = [];
+        for (const childXref of family.chil || []) {
+          if (xrefToId.has(childXref)) children.push(xrefToId.get(childXref));
+          else if (!skipped.includes(family.xref)) skipped.push(family.xref);
+        }
+        for (const parent of [husband, wife].filter(Boolean)) {
+          for (const child of children) {
+            index.relationships.push(Core.normalizeRelationship({
+              id: uniqueId("r"),
+              type: "parent-child",
+              parent,
+              child,
+            }));
+          }
+        }
+      }
+      const validation = Core.validateIndex(index, fileTexts(), state.vault.hashes);
+      if (!validation.ok) throw new Error(validation.errors[0] || "błąd walidacji");
+    } catch (error) {
+      index.people.length = beforePeople;
+      index.relationships.length = beforeRelationships;
+      throw error;
+    }
+    return {
+      imported: parsed.people.length + (index.relationships.length - beforeRelationships),
+      skipped,
+      summary: `${parsed.people.length} osób, ${index.relationships.length - beforeRelationships} relacji`,
+    };
+  }
+
   function renderMediaSection(dossierId) {
     const mediaItems = (state.vault.index.media || []).filter((item) => item.dossierId === dossierId);
     const rows = mediaItems.map((media) => {
@@ -1069,6 +1266,15 @@
         break;
       case "restore-history":
         if (dataset.historyPath) restoreHistory(dataset.historyPath);
+        break;
+      case "import-structured":
+        openStructuredImportDialog();
+        break;
+      case "export-structured":
+        if (dataset.kind) exportStructured(dataset.kind);
+        break;
+      case "export-gedcom":
+        exportGedcomDownload();
         break;
       case "new-source":
         openSourceEditor(null);
@@ -1833,6 +2039,18 @@
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function downloadText(text, filename, type) {
+    const blob = new Blob([text], { type: type || "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   const PRIVACY_EXPORT_ORDER = { public: 0, family: 1, private: 2 };
 
   function buildFilteredExport(privacy, redactions) {
@@ -2405,6 +2623,8 @@
       $("mainView").innerHTML = renderResearchView();
     } else if (state.tab === "history") {
       $("mainView").innerHTML = renderHistoryView();
+    } else if (state.tab === "data") {
+      $("mainView").innerHTML = renderDataView();
     } else if (state.tab === "search") {
       $("mainView").innerHTML = renderSearchView();
     } else {
@@ -2659,6 +2879,7 @@
     else if (state.tab === "sources") message = "Wybierz źródło z listy.";
     else if (state.tab === "research") message = "Pytania badawcze są widoczne w głównym panelu.";
     else if (state.tab === "history") message = "Kopie zapasowe i ich przywracanie są w głównym panelu.";
+    else if (state.tab === "data") message = "Import struktur CSV/GEDCOM jest w głównym panelu.";
     else message = "Raport walidacji jest widoczny w głównym panelu.";
     section.innerHTML = `<div class="empty">${esc(message)}</div>`;
   }

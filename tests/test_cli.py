@@ -558,6 +558,19 @@ class CliTests(unittest.TestCase):
             self.assertIn("d_example", result["omitted"]["dossiers"])
 
 
+    def test_export_csv_and_gedcom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            csv_result = run_cli(vault.root, "export-csv", "--kind", "people")
+            self.assertEqual(csv_result.returncode, 0, csv_result.stderr)
+            csv_payload = json.loads(csv_result.stdout)
+            self.assertEqual(csv_payload["kind"], "people")
+            self.assertIn("Person A", csv_payload["content"])
+            gedcom_result = run_cli(vault.root, "export-gedcom")
+            self.assertEqual(gedcom_result.returncode, 0, gedcom_result.stderr)
+            self.assertIn("0 @I1@ INDI", json.loads(gedcom_result.stdout)["content"])
+
+
 
 if __name__ == "__main__":
     unittest.main()

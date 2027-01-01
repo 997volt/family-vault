@@ -615,6 +615,45 @@ class McpTests(unittest.TestCase):
             self.assertTrue(by_id[2]["result"]["isError"])
 
 
+    def test_mcp_export_csv_and_gedcom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "export_csv", "arguments": {"kind": "sources"}},
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "export_gedcom", "arguments": {}},
+                },
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            responses = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+            by_id = {response["id"]: response for response in responses}
+            csv_payload = json.loads(by_id[1]["result"]["content"][0]["text"])
+            self.assertEqual(csv_payload["kind"], "sources")
+            gedcom_payload = json.loads(by_id[2]["result"]["content"][0]["text"])
+            self.assertIn("0 TRLR", gedcom_payload["content"])
+
+
 
 if __name__ == "__main__":
     unittest.main()

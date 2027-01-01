@@ -1546,6 +1546,146 @@ class Vault:
             "skippedFamilies": skipped_families,
         }
 
+    @staticmethod
+    def _csv_event_fields(row: dict[str, Any], event: Any) -> None:
+        if not isinstance(event, dict):
+            return
+        date = event.get("date") if isinstance(event.get("date"), dict) else {}
+        row["date"] = str(date.get("text") or "")
+        row["year"] = "" if date.get("year") is None else str(date.get("year"))
+        row["qualifier"] = str(date.get("qualifier") or "")
+        row["place"] = str(event.get("place") or "")
+
+    def export_csv(self, kind: str) -> str:
+        if kind not in ("people", "relationships", "sources"):
+            raise VaultError("CSV kind must be people, relationships or sources")
+        index = self._load_valid_index()
+        rows: list[dict[str, Any]] = []
+        if kind == "people":
+            fields = [
+                "id", "displayName", "altNames", "sex",
+                "birthDate", "birthYear", "birthQualifier", "birthPlace",
+                "deathDate", "deathYear", "deathQualifier", "deathPlace",
+                "burialDate", "burialYear", "burialQualifier", "burialPlace",
+                "occupations", "notes", "sources", "confidence",
+            ]
+            for person in index["people"]:
+                row = {
+                    "id": person.get("id", ""),
+                    "displayName": person.get("displayName", ""),
+                    "altNames": ";".join(person.get("altNames", [])),
+                    "sex": person.get("sex", ""),
+                    "occupations": ";".join(person.get("occupations", [])),
+                    "notes": person.get("notes", ""),
+                    "sources": ";".join(person.get("sources", [])),
+                    "confidence": person.get("confidence", ""),
+                }
+                for prefix, key in (("birth", "birth"), ("death", "death"), ("burial", "burial")):
+                    fields_event = {}
+                    self._csv_event_fields(fields_event, person.get(key))
+                    for name in ("date", "year", "qualifier", "place"):
+                        row[prefix + name.capitalize()] = fields_event.get(name, "")
+                rows.append(row)
+        elif kind == "relationships":
+            fields = [
+                "id", "type", "parent", "child", "personA", "personB",
+                "qualifier", "status", "confidence", "notes", "sources",
+            ]
+            for item in index["relationships"]:
+                rows.append({
+                    "id": item.get("id", ""),
+                    "type": item.get("type", ""),
+                    "parent": item.get("parent", ""),
+                    "child": item.get("child", ""),
+                    "personA": item.get("personA", ""),
+                    "personB": item.get("personB", ""),
+                    "qualifier": item.get("qualifier", ""),
+                    "status": item.get("status", ""),
+                    "confidence": item.get("confidence", ""),
+                    "notes": item.get("notes", ""),
+                    "sources": ";".join(item.get("sources", [])),
+                })
+        else:
+            fields = [
+                "id", "title", "author", "publication", "date", "url",
+                "citation", "accessed", "notes",
+            ]
+            for item in index["sources"]:
+                rows.append({field: item.get(field, "") for field in fields})
+        output = io.StringIO()
+        writer = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        return output.getvalue()
+
+    def export_gedcom(self) -> str:
+        index = self._load_valid_index()
+        xref = {person["id"]: f"@I{i}@" for i, person in enumerate(index["people"], 1)}
+        partner: dict[str, str] = {}
+        for relationship in index["relationships"]:
+            if relationship.get("type") == "spouse":
+                a, b = relationship.get("personA"), relationship.get("personB")
+                if a and b:
+                    partner[a] = b
+                    partner[b] = a
+        families: dict[tuple[str, ...], dict[str, Any]] = {}
+        for relationship in index["relationships"]:
+            if relationship.get("type") != "spouse":
+                continue
+            a, b = relationship.get("personA"), relationship.get("personB")
+            if not a or not b:
+                continue
+            key = tuple(sorted((a, b)))
+            families.setdefault(key, {"parents": list(key), "children": []})
+        for relationship in index["relationships"]:
+            if relationship.get("type") != "parent-child":
+                continue
+            parent, child = relationship.get("parent"), relationship.get("child")
+            if not parent or not child:
+                continue
+            spouse = partner.get(parent)
+            key = tuple(sorted((parent, spouse))) if spouse else (parent,)
+            family = families.setdefault(key, {"parents": list(key), "children": []})
+            if child not in family["children"]:
+                family["children"].append(child)
+        lines = ["0 HEAD", "1 GEDC", "2 VERS 5.5.1", "1 CHAR UTF-8"]
+        for person in index["people"]:
+            lines.append(f"0 {xref[person['id']]} INDI")
+            lines.append(f"1 NAME {person.get('displayName', '')}")
+            sex = person.get("sex")
+            if sex in ("M", "F", "X"):
+                lines.append(f"1 SEX {sex}")
+            for tag, key in (("BIRT", "birth"), ("DEAT", "death"), ("BURI", "burial")):
+                event = person.get(key)
+                if not isinstance(event, dict):
+                    continue
+                date = event.get("date") if isinstance(event.get("date"), dict) else {}
+                date_text = str(date.get("text") or (date.get("year") or ""))
+                place = str(event.get("place") or "")
+                if not date_text and not place:
+                    continue
+                lines.append(f"1 {tag}")
+                if date_text:
+                    lines.append(f"2 DATE {date_text}")
+                if place:
+                    lines.append(f"2 PLAC {place}")
+            notes = str(person.get("notes") or "").replace("\n", " ").strip()
+            if notes:
+                lines.append(f"1 NOTE {notes}")
+        for number, family in enumerate(families.values(), 1):
+            lines.append(f"0 @F{number}@ FAM")
+            for parent in family["parents"]:
+                person = next((item for item in index["people"] if item["id"] == parent), None)
+                if not person:
+                    continue
+                role = "WIFE" if person.get("sex") == "F" else "HUSB"
+                lines.append(f"1 {role} {xref[parent]}")
+            for child in family["children"]:
+                if child in xref:
+                    lines.append(f"1 CHIL {xref[child]}")
+        lines.append("0 TRLR")
+        return "\n".join(lines) + "\n"
+
     def import_csv(
         self,
         kind: str,

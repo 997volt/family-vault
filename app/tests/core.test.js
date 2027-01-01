@@ -412,3 +412,50 @@ test("rejects unsafe ZIP paths", async () => {
   const zip = buildZip([["../evil.txt", "no"]]);
   await assert.rejects(() => core.readZip(zip), /unsafe ZIP entry/);
 });
+
+test("parses CSV rows and builds normalized records", () => {
+  const parsed = core.parseCsv('id,displayName,notes,sources\np_three,Person C,"Note, with comma",s_one\n');
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].displayName, "Person C");
+  assert.equal(parsed.rows[0].notes, "Note, with comma");
+  const record = core.csvRecord("people", parsed.rows[0]);
+  assert.equal(record.id, "p_three");
+  assert.deepEqual(record.sources, ["s_one"]);
+  assert.equal(record.sex, "U");
+});
+
+test("parses GEDCOM individuals and family links", () => {
+  const parsed = core.parseGedcom(`0 @I1@ INDI
+1 NAME Jan /Kowalski/
+1 SEX M
+1 BIRT
+2 DATE ABT 1900
+2 PLAC Warszawa
+0 @I2@ INDI
+1 NAME Anna /Nowak/
+1 SEX F
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+0 TRLR
+`);
+  assert.equal(parsed.people.length, 2);
+  assert.equal(parsed.people[0].birth.date.year, 1900);
+  assert.equal(parsed.people[0].birth.date.qualifier, "approx");
+  assert.deepEqual(parsed.families[0].husb, ["@I1@"]);
+});
+
+test("exports CSV and GEDCOM from a vault index", async () => {
+  const fixture = await makeFixture();
+  const csv = core.exportCsv(fixture.index, "people");
+  assert.match(csv, /Person A/);
+  assert.match(csv, /^id,displayName/m);
+  const parsedCsv = core.parseCsv(csv);
+  assert.equal(parsedCsv.rows.length, 2);
+  const gedcom = core.exportGedcom(fixture.index);
+  assert.match(gedcom, /0 @I1@ INDI/);
+  assert.match(gedcom, /0 @F1@ FAM/);
+  const parsedGedcom = core.parseGedcom(gedcom);
+  assert.equal(parsedGedcom.people.length, 2);
+  assert.equal(parsedGedcom.families.length, 1);
+});

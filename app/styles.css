@@ -1502,3 +1502,25 @@ button.small {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Phase 8 — structured data import/export */
+.data-grid {
+  display: grid;
+  gap: 12px;
+  max-width: 900px;
+}
+
+.data-card {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.data-card h3 {
+  margin-top: 0;
+}
+
+.data-card p {
+  line-height: 1.55;
+}
