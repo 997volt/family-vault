@@ -473,6 +473,9 @@ test("parses CSV rows and builds normalized records", () => {
   assert.equal(parsed.rows.length, 1);
   assert.equal(parsed.rows[0].displayName, "Person C");
   assert.equal(parsed.rows[0].notes, "Note, with comma");
+  const lines = core.parseCsv("id,displayName\np_one,Person One\np_two,Person Two\n");
+  assert.equal(lines.rows[0]._line, 2);
+  assert.equal(lines.rows[1]._line, 3);
   const record = core.csvRecord("people", parsed.rows[0]);
   assert.equal(record.id, "p_three");
   assert.deepEqual(record.sources, ["s_one"]);

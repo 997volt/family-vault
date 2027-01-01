@@ -1386,7 +1386,7 @@
       }
       showReportDialog("Raport importu", `<p>Zaimportowano: <strong>${report.imported}</strong>${report.summary ? ` — ${esc(report.summary)}` : ""}.</p>${details.join("")}`);
     } catch (error) {
-      showReportDialog("Błąd importu", `<p>${esc("Import nie powiódł się: " + error.message)}</p>`);
+      showReportDialog("Błąd importu", `<p>${esc("Import nie powiódł się: " + humanizeImportError(error.message))}</p>`);
     }
   }
 
@@ -1403,7 +1403,7 @@
       try {
         record = Core.csvRecord(kind, row);
       } catch (error) {
-        errors.push(`linia ${row._line}: ${error.message}`);
+        errors.push(`linia ${row._line}: ${humanizeImportError(error.message)}`);
         continue;
       }
       if (!record.id) record.id = uniqueId(prefix);
@@ -1411,7 +1411,21 @@
       const validation = Core.validateIndex(index, fileTexts(), state.vault.hashes);
       if (!validation.ok) {
         index[key].pop();
-        errors.push(`linia ${row._line}: ${validation.errors[0] || "błąd walidacji"}`);
+        const displayNames = {};
+        if (kind === "people") {
+          displayNames[`person:${record.id}`] = record.displayName || "NN";
+        } else if (kind === "sources") {
+          displayNames[`source:${record.id}`] = record.title || "(bez tytułu)";
+        } else if (kind === "relationships") {
+          const personLabel = (personId) => {
+            const person = state.vault.maps.people.get(personId);
+            return person ? (person.displayName || "NN") : personId;
+          };
+          displayNames[`relationship:${record.id}`] = record.type === "spouse"
+            ? `${personLabel(record.personA)} – ${personLabel(record.personB)}`
+            : `${personLabel(record.parent)} → ${personLabel(record.child)}`;
+        }
+        errors.push(`linia ${row._line}: ${humanizeImportError(validation.errors[0] || "błąd walidacji", displayNames)}`);
         continue;
       }
       importedIds.push(record.id);
@@ -3526,6 +3540,29 @@
       : entityName(entity.kind, entity.id);
     const detail = humanizeValidationDetail(entity.rest);
     return `${label} ${name}${detail ? ` — ${detail}` : ""}`;
+  }
+
+  function humanizeImportError(message, displayNames = null) {
+    const text = String(message || "");
+    if (/^(person|relationship|event|source|dossier|media|research) [A-Za-z0-9_-]+/.test(text)) {
+      return humanizeValidationMessage(text, displayNames);
+    }
+    const yearMatch = /^(birth|death|burial)Year must be an integer$/.exec(text);
+    if (yearMatch) {
+      const labels = { birth: "urodzenia", death: "śmierci", burial: "pochówku" };
+      return `rok daty ${labels[yearMatch[1]]} musi być liczbą całkowitą`;
+    }
+    if (text === "relationship type must be parent-child or spouse") {
+      return "typ relacji musi być „rodzic–dziecko” albo „małżeństwo”";
+    }
+    if (text === "CSV content must not be empty") return "plik CSV jest pusty";
+    if (text === "CSV must have a header row") return "plik CSV musi mieć wiersz nagłówka";
+    if (text === "CSV has an unterminated quoted field") return "plik CSV ma niedomknięte pole w cudzysłowie";
+    if (text === "GEDCOM content must not be empty") return "plik GEDCOM jest pusty";
+    const lineMatch = /^invalid GEDCOM line: (.+)$/s.exec(text);
+    if (lineMatch) return `nieprawidłowa linia GEDCOM: ${lineMatch[1]}`;
+    if (/^unsupported CSV kind: /.test(text)) return "nieobsługiwany typ CSV";
+    return text;
   }
 
   function renderValidationView() {

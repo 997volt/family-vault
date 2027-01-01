@@ -1468,13 +1468,16 @@
     }
     delimiter = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
     const rows = [];
+    const rowLines = [];
     const row = [];
     let field = "";
     let quoted = false;
     let line = 1;
+    let rowStart = 1;
     const pushField = () => { row.push(field); field = ""; };
     const pushRow = () => {
       pushField();
+      rowLines.push(rowStart);
       rows.push(row.splice(0, row.length));
     };
     for (let index = 0; index < text.length; index += 1) {
@@ -1495,17 +1498,20 @@
         if (char === "\r" && text[index + 1] === "\n") index += 1;
         pushRow();
         line += 1;
+        rowStart = line;
       } else field += char;
     }
     if (quoted) throw new Error("CSV has an unterminated quoted field");
     if (field !== "" || row.length) pushRow();
     if (!rows.length) throw new Error("CSV must have a header row");
     const headers = rows.shift().map((header) => header.trim());
+    rowLines.shift();
     if (!headers.length || headers.every((header) => !header)) throw new Error("CSV must have a header row");
     const objects = [];
-    for (const values of rows) {
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const values = rows[rowIndex];
       if (!values.some((value) => String(value).trim())) continue;
-      const object = { _line: line };
+      const object = { _line: rowLines[rowIndex] };
       headers.forEach((header, index) => {
         if (header) object[header] = String(values[index] ?? "").trim();
       });
