@@ -307,7 +307,8 @@
     $("startScreen").classList.toggle("hidden", hasVault);
     $("workspace").classList.toggle("hidden", !hasVault);
     $("btnClose").classList.toggle("hidden", !hasVault);
-    $("btnSave").classList.toggle("hidden", !hasVault);
+    const canSaveInPlace = hasVault && Boolean(state.vault.handle);
+    $("btnSave").classList.toggle("hidden", !canSaveInPlace);
     $("btnExportZip").classList.toggle("hidden", !hasVault);
     $("btnUndo").classList.toggle("hidden", !hasVault);
     $("btnRedo").classList.toggle("hidden", !hasVault);
@@ -319,7 +320,7 @@
       $("sourceBadge").textContent = "";
       return;
     }
-    $("btnSave").textContent = state.vault.handle ? "Zapisz" : "Eksportuj ZIP";
+    $("btnSave").textContent = "Zapisz";
     $("btnSave").disabled = !state.dirty;
     $("sourceBadge").textContent = `${state.vault.sourceLabel}: ${state.vault.name}`;
     renderSidebar();
