@@ -2403,12 +2403,16 @@
         probe.relationships.push(relationship);
       }
       const report = Core.validateIndex(probe, fileTexts(), state.vault.hashes);
-      if (!report.ok) {
+      const existingErrors = new Set(state.vault.report.errors);
+      const newErrors = report.errors.filter((error) =>
+        !existingErrors.has(error) || error.includes(relationship.id)
+      );
+      if (newErrors.length) {
         const selectedPerson = state.vault.maps.people.get(selectedId);
         const otherPerson = state.vault.maps.people.get(otherId);
         const relationLabel = `${selectedPerson ? (selectedPerson.displayName || "NN") : selectedId} – ${otherPerson ? (otherPerson.displayName || "NN") : otherId}`;
         showFieldError(
-          humanizeValidationMessage(report.errors[0] || "Nieprawidłowa relacja.", {
+          humanizeValidationMessage(newErrors[0] || "Nieprawidłowa relacja.", {
             [`relationship:${relationship.id}`]: relationLabel,
           }),
           "re_other"
