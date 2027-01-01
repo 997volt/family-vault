@@ -1817,13 +1817,16 @@
     ).join("")}</div>`;
   }
 
-  function eventInputs(prefix, event) {
+  function eventInputs(prefix, event, includeNote = false) {
     const date = event && event.date ? event.date : {};
+    const noteField = includeNote
+      ? `<div class="field full"><span>Notatka daty</span><textarea id="${prefix}_note" rows="2">${esc(event && event.note ? event.note : "")}</textarea></div>`
+      : "";
     return `
       <div class="field"><span>Data (tekst)</span><input id="${prefix}_text" value="${esc(date.text || "")}"></div>
       <div class="field"><span>Rok</span><input id="${prefix}_year" type="number" min="1" max="2200" value="${esc(date.year == null ? "" : date.year)}"></div>
       <div class="field"><span>Kwalifikator</span><select id="${prefix}_qual">${selectOptions(DATE_QUALIFIERS, DATEQ_PL, date.qualifier || "unknown")}</select></div>
-      <div class="field"><span>Miejsce</span><input id="${prefix}_place" value="${esc(event && event.place ? event.place : "")}"></div>`;
+      <div class="field"><span>Miejsce</span><input id="${prefix}_place" value="${esc(event && event.place ? event.place : "")}"></div>${noteField}`;
   }
 
   function readEvent(prefix, oldEvent) {
@@ -1832,13 +1835,15 @@
     const year = yearRaw && Number.isFinite(Number(yearRaw)) ? Number(yearRaw) : null;
     const qualifier = textValue(`${prefix}_qual`) || "unknown";
     const place = textValue(`${prefix}_place`);
-    const oldNote = oldEvent && oldEvent.note ? oldEvent.note : "";
-    if (!text && year === null && !place && !oldNote) return null;
+    const noteInput = $(`${prefix}_note`);
+    const note = noteInput ? noteInput.value : (oldEvent && oldEvent.note ? oldEvent.note : "");
+    if (!text && year === null && !place && !note) return null;
     const oldDate = oldEvent && oldEvent.date ? oldEvent.date : {};
     return {
       ...(oldEvent || {}),
       date: { ...oldDate, text, year, qualifier },
       place,
+      note,
     };
   }
 
@@ -1900,11 +1905,11 @@
         <div class="field"><span>Płeć</span><select id="pe_sex">${selectOptions(Object.keys(SEX_PL), SEX_PL, person.sex || "U")}</select></div>
         <div class="field"><span>Pewność</span><select id="pe_conf">${selectOptions(Object.keys(CONF_PL), CONF_PL, person.confidence || "unknown")}</select></div>
         <div class="form-section">Urodzenie</div>
-        ${eventInputs("pe_birth", person.birth)}
+        ${eventInputs("pe_birth", person.birth, true)}
         <div class="form-section">Śmierć</div>
-        ${eventInputs("pe_death", person.death)}
+        ${eventInputs("pe_death", person.death, true)}
         <div class="form-section">Pochówek</div>
-        ${eventInputs("pe_burial", person.burial)}
+        ${eventInputs("pe_burial", person.burial, true)}
         <div class="field full"><span>Zawody (przecinkami)</span><input id="pe_occ" value="${esc((person.occupations || []).join(", "))}"></div>
         <div class="field full"><span>Notatki</span><textarea id="pe_notes" rows="5">${esc(person.notes || "")}</textarea></div>
         <div class="field full"><span>Źródła</span>${sourceCheckboxes(person.sources || [])}</div>
@@ -1916,7 +1921,7 @@
         window.alert("Nazwa osoby jest wymagana.");
         return;
       }
-      const updated = {
+      const updated = Core.normalizePerson({
         id: existing ? existing.id : uniqueId("p"),
         displayName: name,
         altNames: splitComma(textValue("pe_alt")),
@@ -1928,7 +1933,7 @@
         occupations: splitComma(textValue("pe_occ")),
         notes: $("pe_notes").value,
         sources: checkedValues("sources"),
-      };
+      });
       if (existing) {
         Object.assign(existing, updated);
       } else {
