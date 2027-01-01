@@ -1,6 +1,6 @@
 # Dostęp agentów AI — MCP i CLI
 
-> **Stan Phase 5:** CLI i MCP obsługują odczyt, zapis, import Markdown i indeksu. Domyślnie działają w trybie read-only; zapis wymaga `--allow-write`. ZIP jest eksportowany/importowany przez CLI i UI, bo MCP nie przyjmuje ścieżek plików.
+> **Stan Phase 6:** CLI i MCP obsługują odczyt, zapis, import, media i badania. Domyślnie działają w trybie read-only; zapis wymaga `--allow-write`. ZIP jest eksportowany/importowany przez CLI i UI, bo MCP nie przyjmuje ścieżek plików.
 
 ## 1. Zasady
 
@@ -67,6 +67,10 @@ python3 -m family_vault --vault /path/to/private-vault --allow-write \
 python3 -m family_vault --vault /path/to/private-vault --allow-write \
   import-markdown --content - < /path/to/file.md
 python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  import-media --file /path/to/scan.png --data '{"dossierId":"d_example"}'
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  add-research --data '{"question":"Gdzie mieszkali?","status":"open"}'
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
   export-zip --output /path/to/vault-export.zip
 python3 -m family_vault --vault /path/to/new-vault --allow-write \
   import-zip --input /path/to/vault-export.zip
@@ -88,13 +92,15 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `list_events` | Lista wydarzeń; opcjonalny filtr po osobie. |
 | `list_sources` | Lista źródeł. |
 | `list_dossiers` | Lista dokumentów bez treści. |
+| `list_media` | Lista metadanych mediów. |
+| `list_research` | Lista pytań i hipotez badawczych. |
 | `get_dossier` | Metadane + treść dokumentu Markdown. |
 | `search_dossiers` | Wyszukiwanie w tytułach i treści dokumentów. |
 | `validate_vault` | Raport błędów i ostrzeżeń. |
 | `search_all` | Wyszukiwanie osób, wydarzeń, źródeł i dokumentów. |
 | `export_index` | Zwraca surowy indeks JSON (diagnostyka/eksport). |
 
-### 3.2. Zapis (zaimplementowany w Fazach 4–5, tylko z `--allow-write`)
+### 3.2. Zapis (zaimplementowany w Fazach 4–6, tylko z `--allow-write`)
 
 | Narzędzie | Opis |
 |---|---|
@@ -102,9 +108,11 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `add_relationship`, `update_relationship`, `delete_relationship` | CRUD relacji. |
 | `add_event`, `update_event`, `delete_event` | CRUD wydarzenia. |
 | `add_source`, `update_source`, `delete_source` | CRUD źródła; usunięcie źródła usuwa wszystkie referencje do niego. |
-| `create_dossier`, `update_dossier`, `delete_dossier` | CRUD dokumentu z plikiem Markdown; usunięcie zostawia kopię w `backups/`. |
+| `create_dossier`, `update_dossier`, `delete_dossier` | CRUD dokumentu z plikiem Markdown; usunięcie dokumentu usuwa też jego media, zostawiając kopie w `backups/`. |
 | `import_markdown` | Import treści Markdown jako nowy dokument; tytuł z `data` lub pierwszego H1. |
 | `import_index` | Świadoma podmiana indeksu z walidacją; pliki dokumentów muszą istnieć. |
+| `import_media`, `delete_media` | Import mediów z base64 / usuwanie z kopią; pliki trafiają do `media/`. |
+| `add_research`, `update_research`, `delete_research` | CRUD pytań badawczych i hipotez. |
 
 Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane.
 

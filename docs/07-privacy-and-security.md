@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 5:** UI pozwala edytować, importować Markdown i wyszukiwać pełnotekstowo; CLI/MCP działają domyślnie read-only, a zapis wymaga `--allow-write`. ZIP i indeks są importowane/eksportowane z walidacją; audyt jest opcjonalny i lokalny.
+> **Stan Phase 6:** UI i CLI/MCP obsługują edycję, import, media, badania i historię zmian. CLI/MCP działają domyślnie read-only, a zapis wymaga `--allow-write`. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
 
 ## 1. Model prywatności
 

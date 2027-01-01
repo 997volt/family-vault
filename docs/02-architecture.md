@@ -29,7 +29,7 @@ Nie ma chmury, zdalnego API, telemetrii ani zewnętrznych bibliotek.
 │  Vault użytkownika         │
 │  family-vault.json         │
 │  dossiers/*.md             │
-│  media/ (później)          │
+│  media/                    │
 │  backups/                  │
 └─────────────┬──────────────┘
               │ te same pliki
@@ -148,7 +148,7 @@ Docelowo: prosty mechanizm „reload / overwrite / save as copy” zamiast ciche
 - **Brak danych w repozytorium** — patrz [ADR 0004](decisions/0004-no-personal-data-in-repository.md).
 - **Brak szyfrowania aplikacji** — patrz [ADR 0003](decisions/0003-no-encryption-for-now.md).
 
-## 8. Struktura kodu (Faza 1–5)
+## 8. Struktura kodu (Faza 1–6)
 
 ```text
 family_vault/

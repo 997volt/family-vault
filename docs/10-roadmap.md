@@ -8,7 +8,8 @@
 - **Faza 3 — edycja i bezpieczeństwo zapisu:** zakończona. Edytor w `app/`, zapis katalogowy i eksport ZIP.
 - **Faza 4 — MCP i CLI dla agentów:** zakończona. Odczyt i zapis, domyślnie read-only, zapis za `--allow-write`, opcjonalny audyt.
 - **Faza 5 — import, eksport, wyszukiwanie:** zakończona. Import Markdown, ZIP i indeks, wyszukiwanie pełnotekstowe.
-- **Następna:** Faza 6 — dopracowanie i rozszerzenia.
+- **Faza 6 — dopracowanie i rozszerzenia:** zakończona dla wybranego zakresu. Usuwanie dokumentów, nowy vault, media, badania, undo/redo.
+- **Kolejne opcjonalne:** profile uprawnień, filtr prywatności eksportu, wydajność dużych vaultów.
 
 ## Faza 1 — fundament danych (zakończona)
 
@@ -114,15 +115,15 @@ Kryteria wyjścia:
 - import nie nadpisuje bez potwierdzenia,
 - wyszukiwanie obejmuje treść dokumentów.
 
-## Faza 6 — dopracowanie i rozszerzenia
+## Faza 6 — dopracowanie i rozszerzenia (zakończona dla wybranego zakresu)
 
-Kandydaci:
+> Zrealizowane: usuwanie dokumentów z UI, nowy pusty vault, import wielu Markdownów, media (upload/backupy/ZIP), badania i hipotezy (UI/CLI/MCP), undo/redo w sesji.
 
-- media i skany,
-- strukturalne pytania badawcze i hipotezy,
+Pozostałe kandydatury (poza wybranym zakresem Fazy 6):
+
 - filtr eksportu według `privacy`,
 - profile uprawnień agentów,
-- historia zmian i cofanie,
+- przeglądanie kopii zapasowych w UI,
 - dostępność i klawiatura,
 - większe testy wydajności.
 

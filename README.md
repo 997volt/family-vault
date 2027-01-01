@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–5 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export and full-text search. Phase 6 (refinements and extensions) is next.**
+**Status: Phases 1–6 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research questions and undo history.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -73,16 +73,26 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - wyszukiwanie pełnotekstowe w UI: osoby, wydarzenia, źródła i treść dokumentów,
 - raporty błędów i ostrzeżeń importu, brak nadpisywania istniejących danych.
 
+### Faza 6 — dopracowanie i rozszerzenia (zakończona dla wybranego zakresu)
+
+- usuwanie dokumentów z UI z zachowaniem kopii,
+- tworzenie nowego pustego vaulta z UI (katalog albo pusty ZIP),
+- import wielu plików Markdown z raportem,
+- media: upload plików do dossier, podgląd, usuwanie, kopie i ZIP,
+- strukturalne pytania badawcze i hipotezy (UI, CLI, MCP),
+- cofanie/ponawianie zmian w sesji (do 25 stanów) + trwałe kopie zapasowe,
+- kaskadowe porządkowanie referencji mediów i badań przy usuwaniu.
+
 ### Jeszcze nie ma
 
-- usuwania dokumentów z UI i obsługi mediów,
-- strukturalnych pytań badawczych,
+- profili uprawnień agentów i filtrowania eksportu według `privacy`,
+- testów wydajnościowych dużych vaultów,
 - szyfrowania w aplikacji (decyzja: na tym etapie brak).
 
 ## Co jest w repozytorium
 
 - `app/` — lokalny edytor: `index.html`, `styles.css`, `core.js`, `app.js`, testy Node.
-- `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, archiwum ZIP, migracja, CLI, MCP, audyt.
+- `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, media, badania, archiwum ZIP, migracja, CLI, MCP, audyt.
 - `family_vault_mcp.py` — samodzielny punkt wejścia MCP.
 - `tests/` — testy Python i testy UI z danymi syntetycznymi.
 - `docs/` — plan: wizja, architektura, model danych, UI, AI, prywatność, migracja, roadmap, ADR-y.
@@ -96,14 +106,16 @@ Nie ma tu:
 
 ## Szybki start
 
-### UI (Faza 3)
+### UI (Faza 6)
 
 Otwórz `app/index.html` w Chrome/Edge albo skorzystaj z hostowanej wersji statycznej (same pliki UI, bez danych). Kod UI nie zawiera danych użytkownika; dane pozostają w wybranym katalogu vaulta.
 
 1. Kliknij **Otwórz katalog vaulta** i wskaż prywatny katalog vaulta. Aplikacja poprosi o prawo zapisu.
 2. Jeśli przeglądarka nie udostępnia File System Access API (Firefox/Safari) albo odmówi dostępu, użyj **Wybierz katalog (fallback)** lub **Otwórz ZIP**.
 3. Vault musi zawierać `family-vault.json` i katalog `dossiers/` z plikami `.md`.
-4. Edytuj osoby, relacje, wydarzenia, źródła i dokumenty. Zapisz jawnie przyciskiem **Zapisz**. W trybie ZIP przycisk nazywa się **Eksportuj ZIP**.
+4. Edytuj osoby, relacje, wydarzenia, źródła, dokumenty, media i badania. Zapisz jawnie przyciskiem **Zapisz**. W trybie ZIP przycisk nazywa się **Eksportuj ZIP**.
+5. Użyj **Cofnij**/**Ponów**, skrótu `Ctrl+Z`/`Ctrl+Shift+Z` dla zmian w sesji, zakładki **Szukaj** dla pełnotekstowego wyszukiwania, a w **Dokumentach** — **Importuj .md** dla pojedynczego lub wielu plików.
+6. Możesz utworzyć nowy pusty vault przyciskiem **Nowy vault** na ekranie startowym.
 
 Przykład struktury vaulta:
 
@@ -204,7 +216,7 @@ Przykład konfiguracji klienta w trybie read-only:
 }
 ```
 
-Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write`. Narzędzia zapisu przyjmują obiekt `data`, opcjonalne `expectedRevision` i zwracają zaktualizowany obiekt oraz nową rewizję. Import Markdown i indeksu są dostępne również przez MCP; ZIP przez CLI/UI, ponieważ MCP nie przyjmuje ścieżek plików.
+Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write`. Narzędzia zapisu przyjmują obiekt `data`, opcjonalne `expectedRevision` i zwracają zaktualizowany obiekt oraz nową rewizję. Import Markdown, mediów (base64) i indeksu oraz badania są dostępne również przez MCP; ZIP przez CLI/UI, ponieważ MCP nie przyjmuje ścieżek plików.
 
 ## Dokumentacja
 
@@ -231,6 +243,7 @@ Decyzje architektoniczne:
 - [ADR 0007 — edytowalny UI w przeglądarce](docs/decisions/0007-editable-browser-ui.md)
 - [ADR 0008 — zapis agenta przez jawny `--allow-write`](docs/decisions/0008-agent-write-surface.md)
 - [ADR 0009 — import/eksport i wyszukiwanie](docs/decisions/0009-import-export-search.md)
+- [ADR 0010 — media, badania i historia zmian](docs/decisions/0010-media-research-history.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -238,7 +251,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–5: read-only domyślnie, zapis po `--allow-write`, import i eksport.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–6: read-only domyślnie, zapis po `--allow-write`, import/eksport, media i badania.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

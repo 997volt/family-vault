@@ -160,40 +160,55 @@ Dwa warianty w jednej tablicy:
 - `contentHash` i `sizeBytes` służą do wykrywania rozjazdu.
 - `privacy`: `private`, `family`, `public`; domyślnie `private`.
 
-### 2.6. Media (planowane)
+### 2.6. Media
 
 ```json
 {
   "id": "m_...",
-  "personId": "p_...",
   "dossierId": "d_...",
+  "personId": "",
+  "sourceId": "",
   "title": "",
-  "file": "media/...",
+  "file": "media/m_.../scan.png",
+  "kind": "image",
   "description": "",
-  "sourceId": "s_...",
-  "privacy": "private"
+  "privacy": "private",
+  "contentType": "image/png",
+  "contentHash": "sha256:...",
+  "sizeBytes": 0,
+  "createdAt": "",
+  "updatedAt": ""
 }
 ```
 
 - Pliki medialne są przechowywane jako oddzielne pliki w `media/`, nie jako base64 w JSON.
-- To zakres późniejszy; nie blokuje modelu podstawowego.
+- `file` ma postać `media/<id>/<filename>`; plik jest objęty walidacją, hashem, rozmiarem i backupem.
+- `kind`: `image`, `pdf`, `audio`, `video`, `other`; `privacy` jak przy dokumentach.
+- `dossierId`, `personId`, `sourceId` są opcjonalnymi referencjami.
 
-### 2.7. Pytania i hipotezy (opcjonalne, później)
+### 2.7. Pytania i hipotezy
 
-Na tym etapie hipotezy i otwarte pytania mogą być sekcjami dokumentu `research`. W przyszłości można dodać strukturalne:
+Hipotezy i otwarte pytania są przechowywane strukturalnie w sekcji `research` indeksu:
 
 ```json
 {
   "id": "q_...",
   "subjectIds": ["p_..."],
   "question": "",
+  "hypothesis": "",
   "status": "open",
   "notes": "",
-  "sources": []
+  "sources": [],
+  "dossierIds": [],
+  "confidence": "unknown",
+  "createdAt": "",
+  "updatedAt": ""
 }
 ```
 
-Nie jest to wymagane w pierwszej implementacji; decyzja do zamknięcia w open questions.
+- `status`: `open`, `in_progress`, `resolved`, `rejected`.
+- `subjectIds` wskazują osoby, `dossierIds` dokumenty, `sources` źródła.
+- Referencje są czyszczone przy usuwaniu osób, dokumentów i źródeł.
 
 ## 3. Daty i pewność
 

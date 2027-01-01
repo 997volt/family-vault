@@ -32,7 +32,7 @@ Przykładowy układ (nazwy przykładowe; vault użytkownika jest poza repozytori
 
 - `family-vault.json` — indeks.
 - `dossiers/` — źródło prawdy dla treści dokumentów.
-- `media/` — opcjonalne pliki graficzne i skany (poza zakresem pierwszej implementacji).
+- `media/` — pliki graficzne i skany, z walidacją i kopiami; wpisy w sekcji `media` indeksu.
 - `backups/` — kopie zapasowe tworzone przez narzędzia; nie jest to część logicznego modelu danych.
 - `audit/agent-log.jsonl` — opcjonalny lokalny dziennik operacji agenta (`--audit`), bez treści dokumentów; nie jest częścią modelu danych.
 
@@ -176,7 +176,7 @@ Plan:
 
 Dla przeglądarek bez File System Access API oraz do wymiany całego vaulta:
 
-- **Eksport:** `family-vault.json` + `dossiers/` + opcjonalnie `media/` → ZIP.
+- **Eksport:** `family-vault.json` + `dossiers/` + `media/` → ZIP.
 - **Import:** rozpakowanie do tymczasowego obszaru, walidacja, pokazanie raportu, dopiero potem zapis.
 - ZIP nie może nadpisać istniejącego vaulta bez potwierdzenia.
 - ZIP jest formatem transportowym, nie podstawowym magazynem.
