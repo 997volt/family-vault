@@ -26,12 +26,15 @@ Przykładowy układ (nazwy przykładowe; vault użytkownika jest poza repozytori
     family-vault.json.<timestamp>.bak
     dossiers/
       d_<id>.<timestamp>.md
+  audit/
+    agent-log.jsonl
 ```
 
 - `family-vault.json` — indeks.
 - `dossiers/` — źródło prawdy dla treści dokumentów.
 - `media/` — opcjonalne pliki graficzne i skany (poza zakresem pierwszej implementacji).
-- `backups/` — kopie zapasowe tworzone przez narzędzia; nie jest to część logicalznego modelu danych.
+- `backups/` — kopie zapasowe tworzone przez narzędzia; nie jest to część logicznego modelu danych.
+- `audit/agent-log.jsonl` — opcjonalny lokalny dziennik operacji agenta (`--audit`), bez treści dokumentów; nie jest częścią modelu danych.
 
 Katalog vaulta powinien mieć uprawnienia ograniczone do właściciela (np. `700`, pliki `600`). Nie wolno umieszczać go w repozytorium.
 

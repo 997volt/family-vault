@@ -1,6 +1,6 @@
 # ADR 0005 — Domyślny dostęp agentów tylko do odczytu
 
-- **Status:** zaakceptowane
+- **Status:** zaakceptowane; Faza 4 realizuje zapis przez `--allow-write`
 - **Data:** do uzupełnienia
 - **Kontekst:** Agenci AI mają mieć dostęp do danych genealogicznych, ale przypadkowa edycja lub usunięcie są zbyt kosztowne.
 
@@ -18,10 +18,10 @@ Nie powinni domyślnie zmieniać vaulta. Użytkownik musi jawnie zdecydować o z
 ## Decyzja
 
 - MCP i CLI domyślnie uruchamiają się w trybie tylko do odczytu.
-- Zapis wymaga usunięcia flagi `--read-only` (lub użycia równoważnej flagi `--allow-write` w przyszłości).
+- Zapis wymaga jawnego `--allow-write`; `--read-only` blokuje zapis.
 - W trybie tylko do odczytu narzędzia zapisu nie są widoczne na liście MCP.
 - Próba wywołania zapisu w read-only kończy się błędem.
-- Operacje destrukcyjne mogą wymagać dodatkowego potwierdzenia w przyszłości.
+- Operacje destrukcyjne są jawnymi narzędziami; dodatkowe potwierdzenie może zostać dodane w przyszłości.
 
 ## Konsekwencje
 

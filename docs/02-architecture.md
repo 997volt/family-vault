@@ -74,8 +74,7 @@ Wspólny zestaw operacji (w UI i w narzędziach Python):
 - Python 3, biblioteka standardowa, brak sieci.
 - MCP działa po stdio (JSON-RPC).
 - CLI ma te same operacje co MCP i zwraca dane w JSON.
-- Domyślny tryb: `--read-only`.
-- Zapis wymaga uruchomienia bez tej flagi.
+- Domyślny tryb: read-only; zapis włącza jawnie `--allow-write`.
 - Narzędzia otrzymują wyłącznie ścieżkę jednego vaulta; nie mają dowolnego dostępu do systemu plików.
 - Ścieżki dokumentów są walidowane: muszą być względne, wewnątrz `dossiers/`, bez `..` i bez podążania za dowiązaniami symbolicznymi poza vault.
 
@@ -149,7 +148,7 @@ Docelowo: prosty mechanizm „reload / overwrite / save as copy” zamiast ciche
 - **Brak danych w repozytorium** — patrz [ADR 0004](decisions/0004-no-personal-data-in-repository.md).
 - **Brak szyfrowania aplikacji** — patrz [ADR 0003](decisions/0003-no-encryption-for-now.md).
 
-## 8. Struktura kodu (Faza 1–2)
+## 8. Struktura kodu (Faza 1–4)
 
 ```text
 family_vault/
@@ -158,8 +157,9 @@ family_vault/
   validation.py      # walidacja semantyczna i plików
   storage.py         # vault: odczyt, zapis, rewizje, backupy, migracja
   migration.py       # migracja legacy -> wariant B + CLI administracyjne
-  cli.py             # CLI tylko do odczytu
-  mcp.py             # MCP tylko do odczytu (stdio)
+  audit.py           # opcjonalny lokalny dziennik operacji agenta
+  cli.py             # CLI: odczyt i zapis za --allow-write
+  mcp.py             # MCP stdio: odczyt i zapis za --allow-write
   __main__.py        # python3 -m family_vault
 family_vault_mcp.py  # samodzielny launcher MCP
 app/
@@ -175,4 +175,4 @@ docs/                # plan i decyzje
 - CLI/MCP korzystają z walidatora Python w `family_vault/validation.py`.
 - UI ma własny, spójny walidator w `app/core.js`; zapis katalogowy i eksport ZIP są w `app/app.js`.
 - Schemat jest wersjonowany; migracja jest jawna i nie modyfikuje pliku źródłowego.
-- Faza 3 dodaje edycję, jawny zapis, backupy i eksport ZIP; usuwanie dokumentów i import pozostają poza zakresem.
+- Faza 3 dodaje edycję, jawny zapis, backupy i eksport ZIP; Faza 4 dodaje te same operacje w CLI/MCP za `--allow-write`; usuwanie dokumentów z UI i import pozostają poza zakresem.

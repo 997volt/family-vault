@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phase 1 data core, Phase 2 read-only UI and Phase 3 local editing UI implemented. Phase 4 (MCP/CLI write access) is next.**
+**Status: Phases 1–4 implemented: data core, read-only UI, local editing UI, and gated MCP/CLI write access. Phase 5 (import, broader export and full-text search) is next.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -31,7 +31,7 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - magazyn vaulta w wariancie B (`family-vault.json` + `dossiers/*.md`),
 - zapis atomowy, kopie zapasowe, rewizje i wykrywanie konfliktów,
 - migracja starego modelu jednoplikowego,
-- CLI i MCP tylko do odczytu,
+- CLI i MCP odczytu (tryb zapisu dodany w Fazie 4),
 - testy z danymi syntetycznymi.
 
 ### Faza 2 — UI tylko do odczytu (zakończona)
@@ -55,18 +55,27 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - cofnięcie zapisu plików przy błędzie; konflikt rewizji nie nadpisuje danych,
 - tryb ZIP i wybór katalogu (fallback): edycja w pamięci i eksport nowego ZIP-a.
 
+### Faza 4 — MCP i CLI dla agentów (zakończona)
+
+- domyślnie read-only; zapis wymaga jawnego `--allow-write`,
+- pełny zestaw operacji zapisu: osoby, relacje, wydarzenia, źródła i dokumenty,
+- CLI i MCP korzystają z tych samych operacji `Vault`,
+- kontrola `expectedRevision`, walidacja i wykrywanie konfliktów,
+- „data” jako obiekt JSON; brak przyjmowania ścieżek plików,
+- kaskadowe usuwanie referencji przy usuwaniu osoby lub źródła,
+- opcjonalny lokalny audyt `--audit` (`audit/agent-log.jsonl`, bez treści dokumentów).
+
 ### Jeszcze nie ma
 
-- zapisu przez CLI/MCP (Faza 4),
-- pełnego importu dokumentów Markdown i wyszukiwania pełnotekstowego (Faza 5),
+- pełnego importu dokumentów Markdown, rozszerzonego eksportu i wyszukiwania pełnotekstowego (Faza 5),
 - usuwania dokumentów z UI i obsługi mediów,
-- mediów i strukturalnych pytań badawczych,
+- strukturalnych pytań badawczych,
 - szyfrowania w aplikacji (decyzja: na tym etapie brak).
 
 ## Co jest w repozytorium
 
 - `app/` — lokalny edytor: `index.html`, `styles.css`, `core.js`, `app.js`, testy Node.
-- `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, migracja, CLI, MCP.
+- `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, migracja, CLI, MCP, audyt.
 - `family_vault_mcp.py` — samodzielny punkt wejścia MCP.
 - `tests/` — testy Python i testy UI z danymi syntetycznymi.
 - `docs/` — plan: wizja, architektura, model danych, UI, AI, prywatność, migracja, roadmap, ADR-y.
@@ -130,21 +139,37 @@ python3 -m family_vault.migration \
   --vault /path/to/new-private-vault
 ```
 
-### CLI tylko do odczytu
+### CLI — odczyt i zapis
 
-Uruchamiane z katalogu repozytorium:
+Odczyt działa zawsze. Zapis wymaga flagi `--allow-write` podanej **przed** nazwą polecenia; `--read-only` jest nadal akceptowane i jawnie blokuje zapis.
 
 ```bash
 python3 -m family_vault --vault /path/to/private-vault info
-python3 -m family_vault --vault /path/to/private-vault list
 python3 -m family_vault --vault /path/to/private-vault validate
 python3 -m family_vault --vault /path/to/private-vault search "fraza"
 python3 -m family_vault --vault /path/to/private-vault document d_...
+
+# Zapis
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  create-person --data '{"displayName":"Nowa osoba"}'
+
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  update-person --id p_... --data '{"notes":"..."}' --expected-revision 12
+
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  update-dossier --id d_... --content '# Nowa treść'
+
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  delete-person --id p_...
 ```
 
-### MCP (read-only)
+Dane przekazuj jako obiekt JSON w `--data` (albo `-`, aby przeczytać JSON ze standardowego wejścia). `--expected-revision` włącza optymistyczną kontrolę współbieżności. `--audit` dopisuje wpis do `audit/agent-log.jsonl`.
 
-Przykład konfiguracji klienta:
+### MCP — read-only i write
+
+Read-only jest trybem domyślnym. Klient MCP widzi wtedy wyłącznie narzędzia odczytu. Tryb zapisu włącza `--allow-write`; wtedy lista narzędzi zawiera również operacje zapisu. `--audit` włącza lokalny dziennik operacji.
+
+Przykład konfiguracji klienta w trybie read-only:
 
 ```json
 {
@@ -162,7 +187,7 @@ Przykład konfiguracji klienta:
 }
 ```
 
-`create`, `save_index`, `create_dossier` i `write_dossier` są dostępne w `family_vault.storage.Vault` dla Fazy 3 i przyszłych faz. CLI i MCP w Fazie 1–2 nie wykonują zapisów.
+Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write`. Narzędzia zapisu przyjmują obiekt `data`, opcjonalne `expectedRevision` i zwracają zaktualizowany obiekt oraz nową rewizję.
 
 ## Dokumentacja
 
@@ -187,6 +212,7 @@ Decyzje architektoniczne:
 - [ADR 0005 — domyślny dostęp agentów tylko do odczytu](docs/decisions/0005-ai-read-only-by-default.md)
 - [ADR 0006 — bezserwerowy UI tylko do odczytu](docs/decisions/0006-read-only-browser-ui.md)
 - [ADR 0007 — edytowalny UI w przeglądarce](docs/decisions/0007-editable-browser-ui.md)
+- [ADR 0008 — zapis agenta przez jawny `--allow-write`](docs/decisions/0008-agent-write-surface.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -194,7 +220,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 1–2 tylko do odczytu.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4: read-only domyślnie, zapis po `--allow-write`.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

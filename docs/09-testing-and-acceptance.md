@@ -1,6 +1,6 @@
 # Testy i kryteria akceptacji
 
-## Stan Phase 1–3
+## Stan Phase 1–4
 
 Testy używają wyłącznie danych syntetycznych:
 
@@ -11,11 +11,11 @@ node --test app/tests/core.test.js
 
 Zakres:
 
-- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt),
+- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt),
 - JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie, parser i writer ZIP,
 - testy assetów: CSP, brak sieci, brak `localStorage`/`IndexedDB`/`fetch`, zgodność ID DOM.
 
-Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File System Access API); wymagają testu manualnego. Zapis przez MCP/CLI należy do Fazy 4.
+Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File System Access API); wymagają testu manualnego. Zapis przez CLI/MCP jest testowany przez subprocess.
 
 ## 1. Zasady testowania
 
@@ -64,6 +64,8 @@ Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File Syst
 - odrzucenie zapisu w read-only,
 - odrzucenie ścieżek poza vaultem,
 - konflikt rewizji,
+- kaskadowe usuwanie referencji,
+- audyt bez treści dokumentów,
 - błąd przy uszkodzonym indeksie,
 - brak połączeń sieciowych.
 
@@ -141,7 +143,7 @@ MVP nie jest gotowe, dopóki:
 - [ ] hash/rozmiar są aktualizowane,
 - [ ] konflikt rewizji jest wykrywany,
 - [ ] MCP i CLI działają w trybie read-only,
-- [ ] zapis agenta jest możliwy tylko po wyłączeniu read-only,
+- [ ] zapis agenta wymaga `--allow-write`, a `--read-only` go blokuje,
 - [ ] ścieżki poza vaultem są odrzucane,
 - [ ] brak połączeń sieciowych,
 - [ ] testy prywatności przechodzą,
@@ -174,6 +176,7 @@ Przed każdym commitem:
 - Praca w trybie prywatnym przeglądarki (bez utraty funkcji).
 - Odmowa dostępu do katalogu.
 - Odświeżenie strony przy niezapisanych zmianach.
+- CLI/MCP: domyślny read-only, zapis po `--allow-write`, `expectedRevision`, audyt.
 
 ## 9. Wydajność
 

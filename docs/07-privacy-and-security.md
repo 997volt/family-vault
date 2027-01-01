@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 3:** UI w `app/` pozwala edytować i jawnie zapisywać vault. Działa lokalnie, ma CSP `connect-src 'none'` i nie zapisuje danych w `localStorage`/`IndexedDB`.
+> **Stan Phase 4:** UI pozwala edytować i jawnie zapisywać vault; CLI/MCP działają domyślnie read-only, a zapis wymaga `--allow-write`. Audyt jest opcjonalny i lokalny.
 
 ## 1. Model prywatności
 
@@ -85,8 +85,8 @@ Konsekwencje:
 
 ## 7. Dostęp agentów AI
 
-- Domyślnie `--read-only`.
-- Zapis tylko po jawnym uruchomieniu bez tej flagi.
+- Domyślnie read-only; zapis wymaga `--allow-write`.
+- Zapis tylko po jawnym uruchomieniu z `--allow-write`.
 - Jeden vault na proces; brak dostępu do innych katalogów.
 - Walidacja ścieżek, brak `..`, brak podążania za dowiązaniami poza vault.
 - Brak sieci; brak pobierania URL-i.
@@ -105,7 +105,7 @@ Konsekwencje:
 ## 9. Kopie zapasowe i odzyskiwanie
 
 - Przed zapisem indeksu powstaje kopia `.bak`.
-- Przed nadpisaniem dokumentu może powstać kopia w `backups/`.
+- Przed nadpisaniem lub usunięciem dokumentu powstaje kopia w `backups/`.
 - UI/MCP powinny wykrywać:
   - brakujący plik dokumentu,
   - osierocony plik `.md`,
@@ -117,7 +117,7 @@ Konsekwencje:
 ## 10. Logi i diagnostyka
 
 - Brak centralnych logów.
-- Ewentualny audyt agenta jest lokalny i opcjonalny.
+- Opcjonalny audyt agenta jest lokalny (`--audit`).
 - Logi błędów nie mogą zawierać treści dokumentów, pełnych danych osobowych ani sekretów.
 - Ścieżki bezwzględne w komunikatach tylko wtedy, gdy są potrzebne do naprawy.
 

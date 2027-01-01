@@ -1,12 +1,12 @@
 # Dostęp agentów AI — MCP i CLI
 
-> **Stan Phase 1:** zaimplementowane są tylko narzędzia odczytu oraz CLI/MCP bez zapisu. Sekcja o narzędziach zapisu opisuje interfejs docelowy (Faza 4). `--read-only` jest akceptowane dla zgodności.
+> **Stan Phase 4:** CLI i MCP mają pełny zestaw narzędzi odczytu i zapisu. Domyślnie działają w trybie read-only; zapis wymaga `--allow-write`. `--read-only` jest nadal akceptowane.
 
 ## 1. Zasady
 
 1. **Agent to lokalny klient.** Nie ma zdalnego API, chmury ani połączeń sieciowych.
 2. **Jeden vault na uruchomienie.** Narzędzie dostaje ścieżkę katalogu vaulta; nie skanuje dysku.
-3. **Domyślnie tylko odczyt.** Zapis wymaga jawnego uruchomienia bez `--read-only`.
+3. **Domyślnie tylko odczyt.** Zapis wymaga jawnego `--allow-write`; `--read-only` blokuje zapis.
 4. **Brak dowolnego dostępu do plików.** Narzędzia operują wyłącznie na indeksie i plikach wewnątrz vaulta.
 5. **Walidacja przed zapisem.** Każda operacja zapisu sprawdza schemat, referencje i granice ścieżek.
 6. **Konflikty są błędami.** Brak cichego nadpisywania zmian użytkownika.
@@ -46,7 +46,7 @@ Przykładowa konfiguracja klienta MCP (ścieżki są placeholderami):
 - Wynik w JSON na standardowe wyjście; błędy na standardowe wyjście błędów.
 - Kody wyjścia: `0` sukces, `1` błąd.
 - `--vault <dir>` jest wymagane.
-- `--read-only` blokuje wszystkie operacje zapisu.
+- `--read-only` blokuje wszystkie operacje zapisu; `--allow-write` je włącza. Te dwie flagi są wzajemnie wykluczające.
 
 Przykłady (placeholder, uruchamiane z katalogu repozytorium):
 
@@ -56,7 +56,19 @@ python3 -m family_vault --vault /path/to/private-vault search "fraza"
 python3 -m family_vault --vault /path/to/private-vault get p_...
 python3 -m family_vault --vault /path/to/private-vault validate
 python3 -m family_vault --vault /path/to/private-vault document d_...
+
+# Zapis (jawne --allow-write przed nazwą polecenia)
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  create-person --data '{"displayName":"Nowa osoba"}'
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  update-person --id p_... --data '{"notes":"..."}' --expected-revision 12
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  update-dossier --id d_... --content '# Nowa treść'
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  delete-person --id p_...
 ```
+
+`--data` przyjmuje obiekt JSON; wartość `-` czyta JSON ze standardowego wejścia. `--expected-revision` przekazuje oczekiwaną rewizję indeksu. `--audit` dopisuje wpis do lokalnego dziennika.
 
 ## 3. Narzędzia MCP
 
@@ -78,37 +90,37 @@ python3 -m family_vault --vault /path/to/private-vault document d_...
 | `search_all` | Wyszukiwanie osób, wydarzeń, źródeł i dokumentów. |
 | `export_document` | Planowane później: zwraca treść dokumentu lub eksportuje plik. |
 
-### 3.2. Zapis (planowany, Faza 4)
+### 3.2. Zapis (zaimplementowany w Fazie 4, tylko z `--allow-write`)
 
 | Narzędzie | Opis |
 |---|---|
-| `create_person`, `update_person`, `delete_person` | CRUD osoby. |
+| `create_person`, `update_person`, `delete_person` | CRUD osoby. Usunięcie kaskadowo usuwa relacje, wydarzenia i referencje w `subjectIds`. |
 | `add_relationship`, `update_relationship`, `delete_relationship` | CRUD relacji. |
 | `add_event`, `update_event`, `delete_event` | CRUD wydarzenia. |
-| `add_source`, `update_source`, `delete_source` | CRUD źródła. |
-| `create_dossier`, `update_dossier`, `delete_dossier` | CRUD dokumentu (z zapisem pliku Markdown). |
-| `import_markdown` | Utworzenie dokumentu z lokalnego pliku `.md` (tylko w obrębie vaulta lub przez kontrolowany import). |
+| `add_source`, `update_source`, `delete_source` | CRUD źródła; usunięcie źródła usuwa wszystkie referencje do niego. |
+| `create_dossier`, `update_dossier`, `delete_dossier` | CRUD dokumentu z plikiem Markdown; usunięcie zostawia kopię w `backups/`. |
+| `import_markdown` | Poza zakresem Fazy 4; planowane w Fazie 5. |
 
-Narzędzia zapisu zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie zwracają błąd.
+Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane.
 
 ## 4. Granice dostępu
 
-- `--vault` wskazuje katalog; narzędzia nie przyjmują dowolnych ścieżek plików.
+- `--vault` wskazuje katalog; narzędzia nie przyjmują dowolnych ścieżek plików. Treść dokumentu jest przekazywana jako string, nie jako ścieżka.
 - `file` dokumentu jest walidowany: względny, w `dossiers/`, bez `..`.
 - Brak operacji typu „uruchom polecenie”, „odczytaj dowolny plik”, „wczytaj URL”.
 - Brak dostępu do plików spoza vaulta, nawet jeśli agent poda ścieżkę.
 - Przy liście plików ignorowane są: `backups/`, pliki tymczasowe, ukryte pliki techniczne.
-- Odmowa zapisu, gdy `--read-only`.
+- Odmowa zapisu, gdy brak `--allow-write` (tryb domyślny).
 - Odmowa zapisu, gdy indeks jest nieprawidłowy lub plik dokumentu był zmieniony poza indeksem (hash).
 
 ## 5. Tryb tylko do odczytu
 
-- `--read-only` jest domyślną rekomendacją w konfiguracji klienta.
+- Tryb read-only jest domyślny.
 - W trybie read-only:
-  - narzędzia zapisu nie są widoczne na liście,
-  - nawet wywołane bezpośrednio zwracają błąd,
+  - narzędzia zapisu nie są widoczne na liście MCP,
+  - nawet wywołane bezpośrednio zwracają błąd („unknown tool”),
   - pliki nie są otwierane do zapisu.
-- Użytkownik może uruchomić drugi proces bez `--read-only`, jeśli chce edycji.
+- Użytkownik może uruchomić drugi proces z `--allow-write`, jeśli chce edycji.
 
 ## 6. Konflikty i współbieżność
 
@@ -123,18 +135,19 @@ Narzędzia zapisu zwracają zaktualizowany obiekt i nową rewizję. Przy konflik
   - błąd konfliktu,
   - brak automatycznego scalania,
   - agent powinien ponownie wczytać i powtórzyć operację po decyzji użytkownika.
-- Narzędzia Python mogą używać blokady pliku; UI polega na rewizji i hashach.
+- Narzędzia Python używają blokady pliku i sprawdzają rewizję; UI polega na rewizji i hashach.
 - Zmiana treści dokumentu poza indeksem jest wykrywana przez `contentHash`.
+- `expectedRevision` jest opcjonalne, ale zalecane dla agentów; brak zgodności kończy się błędem bez zapisu.
 
 ## 7. Audyt
 
-Opcjonalny, lokalny dziennik:
+Opcjonalny, lokalny dziennik (`--audit`):
 
-- plik w vaultcie, np. `audit/agent-log.jsonl`,
-- wpisy: czas, identyfikator klienta/narzędzia, operacja, typ i ID obiektu,
-- bez pełnej treści dokumentów i bez danych osobowych, jeśli nie jest to konieczne,
+- plik w vaultcie: `audit/agent-log.jsonl`,
+- wpisy JSON Lines: czas, klient (`cli`/`mcp`), narzędzie, typ i ID obiektu, rewizja,
+- bez pełnej treści dokumentów, nazw, miejsc i innych danych osobowych,
 - włączany jawnie,
-- nie jest wysyłany.
+- nie jest wysyłany; katalog jest ignorowany przez git.
 
 Cel: odpowiedzieć na pytanie „co agent zmienił?”, bez tworzenia drugiego repozytorium danych.
 
@@ -145,14 +158,14 @@ Cel: odpowiedzieć na pytanie „co agent zmienił?”, bez tworzenia drugiego r
 - Markdown nie jest interpretowany jako HTML/JS.
 - Linki źródłowe nie są pobierane automatycznie.
 - Ścieżki są kanonizowane; dowiązania symboliczne prowadzące poza vault są odrzucane.
-- Operacje destrukcyjne (usunięcie osoby/dokumentu) wymagają jawnego wywołania narzędzia; w trybie zapisu mogą być dodatkowo potwierdzane flagą lub osobnym narzędziem (do decyzji).
+- Operacje destrukcyjne (usunięcie osoby/dokumentu) wymagają jawnego wywołania narzędzia; dodatkowe potwierdzenie może zostać dodane w przyszłości.
 
 ## 9. Prywatność
 
 - Brak sieci — narzędzia nie mają funkcji wysyłania danych.
 - Brak logów do chmury.
 - Brak ukrytego kopiowania danych do katalogów tymczasowych poza vaultem; pliki tymczasowe powstają w vaultcie i są usuwane.
-- Użytkownik kontroluje, czy agent ma `--read-only`.
+- Użytkownik kontroluje, czy agent ma `--allow-write`.
 - W przyszłości: profile uprawnień per agent i filtr pól/dokumentów oznaczonych `privacy`.
 
 ## 10. Zakres późniejszy

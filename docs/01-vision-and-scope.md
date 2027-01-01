@@ -44,7 +44,7 @@ Family Vault ma połączyć jedno i drugie:
 - dokumenty Markdown z metadanymi, edytorem i podglądem,
 - wyszukiwanie osób, wydarzeń i dokumentów,
 - import/eksport całego vaulta (w tym wariant zip),
-- MCP oraz CLI z trybem tylko do odczytu,
+- MCP oraz CLI z trybem read-only i jawnym zapisem przez `--allow-write`,
 - kopie zapasowe i walidacja.
 
 ### Poza zakresem na tym etapie
@@ -87,7 +87,7 @@ Lokalny klient (np. asystent programistyczny lub klient MCP), który:
 6. **Czytelny format.** JSON i Markdown mają być zrozumiałe również bez aplikacji.
 7. **Brak ukrytego stanu.** UI nie zapisuje danych w `localStorage` ani w chmurze przeglądarki; użytkownik wie, gdzie są pliki.
 8. **Możliwość odzyskania.** Kopie zapasowe, wykrywanie rozjazdu indeksu i plików, jasne komunikaty błędów.
-9. **Dokumentacja i kod są zgodne.** Plan jest aktualizowany wraz z implementacją; Faza 1 jest w `family_vault/`, a Fazy 2–3 w `app/`.
+9. **Dokumentacja i kod są zgodne.** Plan jest aktualizowany wraz z implementacją; Faza 1 i 4 są w `family_vault/`, a Fazy 2–3 w `app/`.
 
 ## 6. Kryteria sukcesu
 

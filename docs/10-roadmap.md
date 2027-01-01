@@ -6,7 +6,8 @@
 - **Faza 1 — fundament danych:** zakończona. Kod w `family_vault/`, testy w `tests/`.
 - **Faza 2 — UI tylko do odczytu:** zakończona. Kod w `app/`, testy Node w `app/tests/`.
 - **Faza 3 — edycja i bezpieczeństwo zapisu:** zakończona. Edytor w `app/`, zapis katalogowy i eksport ZIP.
-- **Następna:** Faza 4 — MCP i CLI dla agentów (zapis).
+- **Faza 4 — MCP i CLI dla agentów:** zakończona. Odczyt i zapis, domyślnie read-only, zapis za `--allow-write`, opcjonalny audyt.
+- **Następna:** Faza 5 — import, eksport, wyszukiwanie.
 
 ## Faza 1 — fundament danych (zakończona)
 
@@ -73,13 +74,15 @@ Kryteria wyjścia:
 - użytkownik widzi niezapisane zmiany,
 - błąd zapisu nie zostawia połowy operacji (lub jest jasno raportowany).
 
-## Faza 4 — MCP i CLI dla agentów
+## Faza 4 — MCP i CLI dla agentów (zakończona)
+
+> Zrealizowane: CRUD osób, relacji, wydarzeń, źródeł i dokumentów w CLI i MCP, domyślny read-only, `--allow-write`, `expectedRevision`, blokady i backupy, kaskadowe usuwanie referencji, opcjonalny audyt lokalny.
 
 Zakres:
 
 - MCP po stdio,
 - narzędzia odczytu,
-- narzędzia zapisu za `--read-only`/bez flagi,
+- narzędzia zapisu jawne przez `--allow-write`,
 - CLI z tym samym zestawem operacji,
 - walidacja granic vaulta,
 - obsługa konfliktów,
@@ -97,7 +100,7 @@ Kryteria wyjścia:
 Zakres:
 
 - import istniejących plików Markdown,
-- eksport/import ZIP,
+- rozszerzony eksport/import ZIP,
 - wyszukiwanie pełnotekstowe,
 - import/eksport indeksu,
 - raporty błędów.
