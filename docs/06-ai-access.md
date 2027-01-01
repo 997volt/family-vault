@@ -1,6 +1,6 @@
 # Dostęp agentów AI — MCP i CLI
 
-> **Stan Phase 4:** CLI i MCP mają pełny zestaw narzędzi odczytu i zapisu. Domyślnie działają w trybie read-only; zapis wymaga `--allow-write`. `--read-only` jest nadal akceptowane.
+> **Stan Phase 5:** CLI i MCP obsługują odczyt, zapis, import Markdown i indeksu. Domyślnie działają w trybie read-only; zapis wymaga `--allow-write`. ZIP jest eksportowany/importowany przez CLI i UI, bo MCP nie przyjmuje ścieżek plików.
 
 ## 1. Zasady
 
@@ -42,7 +42,7 @@ Przykładowa konfiguracja klienta MCP (ścieżki są placeholderami):
 
 ### 2.2. CLI
 
-- Ten sam zestaw operacji co MCP.
+- Ten sam zestaw operacji CRUD co MCP; CLI dodatkowo ma `export-zip`/`import-zip` (jawne ścieżki plików) oraz `export-index`.
 - Wynik w JSON na standardowe wyjście; błędy na standardowe wyjście błędów.
 - Kody wyjścia: `0` sukces, `1` błąd.
 - `--vault <dir>` jest wymagane.
@@ -65,7 +65,11 @@ python3 -m family_vault --vault /path/to/private-vault --allow-write \
 python3 -m family_vault --vault /path/to/private-vault --allow-write \
   update-dossier --id d_... --content '# Nowa treść'
 python3 -m family_vault --vault /path/to/private-vault --allow-write \
-  delete-person --id p_...
+  import-markdown --content - < /path/to/file.md
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  export-zip --output /path/to/vault-export.zip
+python3 -m family_vault --vault /path/to/new-vault --allow-write \
+  import-zip --input /path/to/vault-export.zip
 ```
 
 `--data` przyjmuje obiekt JSON; wartość `-` czyta JSON ze standardowego wejścia. `--expected-revision` przekazuje oczekiwaną rewizję indeksu. `--audit` dopisuje wpis do lokalnego dziennika.
@@ -88,9 +92,9 @@ python3 -m family_vault --vault /path/to/private-vault --allow-write \
 | `search_dossiers` | Wyszukiwanie w tytułach i treści dokumentów. |
 | `validate_vault` | Raport błędów i ostrzeżeń. |
 | `search_all` | Wyszukiwanie osób, wydarzeń, źródeł i dokumentów. |
-| `export_document` | Planowane później: zwraca treść dokumentu lub eksportuje plik. |
+| `export_index` | Zwraca surowy indeks JSON (diagnostyka/eksport). |
 
-### 3.2. Zapis (zaimplementowany w Fazie 4, tylko z `--allow-write`)
+### 3.2. Zapis (zaimplementowany w Fazach 4–5, tylko z `--allow-write`)
 
 | Narzędzie | Opis |
 |---|---|
@@ -99,16 +103,20 @@ python3 -m family_vault --vault /path/to/private-vault --allow-write \
 | `add_event`, `update_event`, `delete_event` | CRUD wydarzenia. |
 | `add_source`, `update_source`, `delete_source` | CRUD źródła; usunięcie źródła usuwa wszystkie referencje do niego. |
 | `create_dossier`, `update_dossier`, `delete_dossier` | CRUD dokumentu z plikiem Markdown; usunięcie zostawia kopię w `backups/`. |
-| `import_markdown` | Poza zakresem Fazy 4; planowane w Fazie 5. |
+| `import_markdown` | Import treści Markdown jako nowy dokument; tytuł z `data` lub pierwszego H1. |
+| `import_index` | Świadoma podmiana indeksu z walidacją; pliki dokumentów muszą istnieć. |
 
 Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane.
 
+Eksport/import ZIP nie jest narzędziem MCP, ponieważ wymagałby przyjmowania ścieżek plików; jest dostępny w CLI (`export-zip`, `import-zip`) i w UI. Import pojedynczego Markdown i indeksu jest dostępny w MCP jako operacje na treści/obiekcie JSON.
+
 ## 4. Granice dostępu
 
-- `--vault` wskazuje katalog; narzędzia nie przyjmują dowolnych ścieżek plików. Treść dokumentu jest przekazywana jako string, nie jako ścieżka.
+- `--vault` wskazuje katalog; narzędzia MCP nie przyjmują dowolnych ścieżek plików. Treść dokumentu jest przekazywana jako string, nie jako ścieżka.
+- CLI `export-zip` i `import-zip` przyjmują jawne ścieżki wybrane przez użytkownika; `import-zip` używa `--vault` jako katalogu docelowego i nie nadpisuje niepustego katalogu.
 - `file` dokumentu jest walidowany: względny, w `dossiers/`, bez `..`.
 - Brak operacji typu „uruchom polecenie”, „odczytaj dowolny plik”, „wczytaj URL”.
-- Brak dostępu do plików spoza vaulta, nawet jeśli agent poda ścieżkę.
+- MCP nie ma dostępu do plików spoza vaulta, nawet jeśli agent poda ścieżkę.
 - Przy liście plików ignorowane są: `backups/`, pliki tymczasowe, ukryte pliki techniczne.
 - Odmowa zapisu, gdy brak `--allow-write` (tryb domyślny).
 - Odmowa zapisu, gdy indeks jest nieprawidłowy lub plik dokumentu był zmieniony poza indeksem (hash).

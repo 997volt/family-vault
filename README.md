@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–4 implemented: data core, read-only UI, local editing UI, and gated MCP/CLI write access. Phase 5 (import, broader export and full-text search) is next.**
+**Status: Phases 1–5 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export and full-text search. Phase 6 (refinements and extensions) is next.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -65,9 +65,16 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - kaskadowe usuwanie referencji przy usuwaniu osoby lub źródła,
 - opcjonalny lokalny audyt `--audit` (`audit/agent-log.jsonl`, bez treści dokumentów).
 
+### Faza 5 — import, eksport i wyszukiwanie (zakończona)
+
+- import Markdown jako nowy dokument (CLI, MCP, UI) z tytułem z H1 albo nazwy pliku,
+- bezpieczny eksport/import ZIP całego vaulta przez CLI; UI ma otwieranie i eksport ZIP w pamięci,
+- eksport/import surowego indeksu (diagnostyka/świadoma podmiana; MCP i CLI),
+- wyszukiwanie pełnotekstowe w UI: osoby, wydarzenia, źródła i treść dokumentów,
+- raporty błędów i ostrzeżeń importu, brak nadpisywania istniejących danych.
+
 ### Jeszcze nie ma
 
-- pełnego importu dokumentów Markdown, rozszerzonego eksportu i wyszukiwania pełnotekstowego (Faza 5),
 - usuwania dokumentów z UI i obsługi mediów,
 - strukturalnych pytań badawczych,
 - szyfrowania w aplikacji (decyzja: na tym etapie brak).
@@ -75,7 +82,7 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 ## Co jest w repozytorium
 
 - `app/` — lokalny edytor: `index.html`, `styles.css`, `core.js`, `app.js`, testy Node.
-- `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, migracja, CLI, MCP, audyt.
+- `family_vault/` — pakiet Python 3 (biblioteka standardowa): schemat, walidacja, magazyn, archiwum ZIP, migracja, CLI, MCP, audyt.
 - `family_vault_mcp.py` — samodzielny punkt wejścia MCP.
 - `tests/` — testy Python i testy UI z danymi syntetycznymi.
 - `docs/` — plan: wizja, architektura, model danych, UI, AI, prywatność, migracja, roadmap, ADR-y.
@@ -161,9 +168,19 @@ python3 -m family_vault --vault /path/to/private-vault --allow-write \
 
 python3 -m family_vault --vault /path/to/private-vault --allow-write \
   delete-person --id p_...
+
+# Import Markdown i archiwum vaulta (--vault przy import-zip wskazuje nowy katalog)
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  import-markdown --content - < /path/to/file.md
+python3 -m family_vault --vault /path/to/private-vault --allow-write \
+  export-zip --output /path/to/vault-export.zip
+python3 -m family_vault --vault /path/to/new-vault --allow-write \
+  import-zip --input /path/to/vault-export.zip
 ```
 
-Dane przekazuj jako obiekt JSON w `--data` (albo `-`, aby przeczytać JSON ze standardowego wejścia). `--expected-revision` włącza optymistyczną kontrolę współbieżności. `--audit` dopisuje wpis do `audit/agent-log.jsonl`.
+`import-markdown` czyta treść z `--content`; wartość `-` oznacza standardowe wejście. Tytuł można podać w `--data` lub pozostawić do odczytu z pierwszego nagłówka H1. `export-zip` wymaga ścieżki poza vaultem; `import-zip` tworzy nowy katalog docelowy i odmawia zapisu do niepustego.
+
+Dane przekazuj jako obiekt JSON w `--data` (albo `-`, aby przeczytać JSON ze standardowego wejścia). `--expected-revision` włącza optymistyczną kontrolę współbieżności. `--audit` dopisuje wpis do `audit/agent-log.jsonl`. `export-index` wypisuje surowy indeks; `import-index --data ...` podmienia go po walidacji i z kopią zapasową.
 
 ### MCP — read-only i write
 
@@ -187,7 +204,7 @@ Przykład konfiguracji klienta w trybie read-only:
 }
 ```
 
-Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write`. Narzędzia zapisu przyjmują obiekt `data`, opcjonalne `expectedRevision` i zwracają zaktualizowany obiekt oraz nową rewizję.
+Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write`. Narzędzia zapisu przyjmują obiekt `data`, opcjonalne `expectedRevision` i zwracają zaktualizowany obiekt oraz nową rewizję. Import Markdown i indeksu są dostępne również przez MCP; ZIP przez CLI/UI, ponieważ MCP nie przyjmuje ścieżek plików.
 
 ## Dokumentacja
 
@@ -213,6 +230,7 @@ Decyzje architektoniczne:
 - [ADR 0006 — bezserwerowy UI tylko do odczytu](docs/decisions/0006-read-only-browser-ui.md)
 - [ADR 0007 — edytowalny UI w przeglądarce](docs/decisions/0007-editable-browser-ui.md)
 - [ADR 0008 — zapis agenta przez jawny `--allow-write`](docs/decisions/0008-agent-write-surface.md)
+- [ADR 0009 — import/eksport i wyszukiwanie](docs/decisions/0009-import-export-search.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -220,7 +238,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4: read-only domyślnie, zapis po `--allow-write`.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–5: read-only domyślnie, zapis po `--allow-write`, import i eksport.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

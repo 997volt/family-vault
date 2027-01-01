@@ -85,10 +85,14 @@ Poniższe kwestie nie blokują spisania planu, ale powinny zostać rozstrzygnię
 
 ## 9. Zakres pierwszej implementacji
 
+Rozstrzygnięte w Fazach 4–5:
+
+- wyszukiwanie obejmuje treść dokumentów — tak (UI i API),
+- media — poza zakresem MVP,
+- audyt agentów — opcjonalny lokalny (`--audit`),
+- eksport/import ZIP — tak, jako fallback i backup (UI/CLI).
+
 Do potwierdzenia:
 
 - czy UI ma obsługiwać wiele korzeni drzewa od razu,
-- czy w pierwszej wersji wyszukiwanie ma obejmować treść dokumentów (czy tylko tytuły),
-- czy media wchodzą w zakres MVP (propozycja: nie),
-- czy audyt agentów wchodzi w zakres MVP (propozycja: nie),
-- czy eksport ZIP jest wymagany w MVP (propozycja: tak, jako fallback i backup).
+- czy import CSV/GEDCOM i media wchodzą w zakres Fazy 6.

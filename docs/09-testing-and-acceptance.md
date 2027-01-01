@@ -1,6 +1,6 @@
 # Testy i kryteria akceptacji
 
-## Stan Phase 1–4
+## Stan Phase 1–5
 
 Testy używają wyłącznie danych syntetycznych:
 
@@ -11,11 +11,11 @@ node --test app/tests/core.test.js
 
 Zakres:
 
-- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt),
-- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie, parser i writer ZIP,
+- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt), import Markdown, ZIP i indeks,
+- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie pełnotekstowe, parser i writer ZIP,
 - testy assetów: CSP, brak sieci, brak `localStorage`/`IndexedDB`/`fetch`, zgodność ID DOM.
 
-Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File System Access API); wymagają testu manualnego. Zapis przez CLI/MCP jest testowany przez subprocess.
+Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File System Access API); wymagają testu manualnego. Zapis przez CLI/MCP, import i ZIP są testowane przez subprocess oraz testy jednostkowe.
 
 ## 1. Zasady testowania
 
@@ -59,7 +59,7 @@ Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File Syst
 
 ### 2.4. Testy MCP/CLI
 
-- `tools/list` w trybie read-only i write,
+- `tools/list` w trybie read-only i write (w tym import/eksport),
 - odczyt osób, wydarzeń, dokumentów,
 - odrzucenie zapisu w read-only,
 - odrzucenie ścieżek poza vaultem,
@@ -177,6 +177,8 @@ Przed każdym commitem:
 - Odmowa dostępu do katalogu.
 - Odświeżenie strony przy niezapisanych zmianach.
 - CLI/MCP: domyślny read-only, zapis po `--allow-write`, `expectedRevision`, audyt.
+- UI: wyszukiwanie pełnotekstowe i import pojedynczego Markdown.
+- ZIP: round-trip oraz odmowa nadpisania niepustego katalogu.
 
 ## 9. Wydajność
 

@@ -1,5 +1,7 @@
 # Import, eksport i migracja
 
+> **Stan Phase 5:** import Markdown, eksport/import ZIP przez CLI oraz wyszukiwanie pełnotekstowe są zaimplementowane. Media i import CSV/GEDCOM nadal są poza zakresem.
+
 ## 1. Zasady
 
 - Import i eksport odbywają się lokalnie.

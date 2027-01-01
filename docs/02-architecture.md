@@ -148,7 +148,7 @@ Docelowo: prosty mechanizm „reload / overwrite / save as copy” zamiast ciche
 - **Brak danych w repozytorium** — patrz [ADR 0004](decisions/0004-no-personal-data-in-repository.md).
 - **Brak szyfrowania aplikacji** — patrz [ADR 0003](decisions/0003-no-encryption-for-now.md).
 
-## 8. Struktura kodu (Faza 1–4)
+## 8. Struktura kodu (Faza 1–5)
 
 ```text
 family_vault/
@@ -157,8 +157,9 @@ family_vault/
   validation.py      # walidacja semantyczna i plików
   storage.py         # vault: odczyt, zapis, rewizje, backupy, migracja
   migration.py       # migracja legacy -> wariant B + CLI administracyjne
+  archive.py         # bezpieczny eksport/import ZIP vaulta
   audit.py           # opcjonalny lokalny dziennik operacji agenta
-  cli.py             # CLI: odczyt i zapis za --allow-write
+  cli.py             # CLI: odczyt, zapis, import/eksport
   mcp.py             # MCP stdio: odczyt i zapis za --allow-write
   __main__.py        # python3 -m family_vault
 family_vault_mcp.py  # samodzielny launcher MCP
@@ -166,7 +167,7 @@ app/
   index.html         # statyczny UI (Fazy 2–3: odczyt i edycja)
   styles.css
   core.js            # normalizacja, walidacja, drzewo, Markdown, ZIP
-  app.js             # warstwa DOM i źródła danych
+  app.js             # warstwa DOM, edycja, import .md i wyszukiwanie
   tests/             # testy Node (syntetyczne)
 tests/               # testy Python z danymi syntetycznymi
 docs/                # plan i decyzje

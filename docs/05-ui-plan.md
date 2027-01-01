@@ -1,6 +1,6 @@
 # Plan interfejsu użytkownika
 
-> **Stan Phase 3:** w `app/` działa odczyt i edycja (drzewo, osoby, fakty, chronologia, dokumenty, źródła, walidacja, katalog/ZIP). Zapis katalogowy wymaga File System Access API; w trybie ZIP zmiany są eksportowane jako nowy ZIP. Opis poniżej obejmuje zaimplementowany edytor; usuwanie dokumentów i import pozostają poza tym etapem.
+> **Stan Phase 5:** w `app/` działa odczyt, edycja, import pojedynczego pliku Markdown, import/eksport ZIP w pamięci oraz wyszukiwanie pełnotekstowe (osoby, wydarzenia, źródła, treść dokumentów). Zapis katalogowy wymaga File System Access API; usuwanie dokumentów i import całych katalogów pozostają poza tym etapem.
 
 ## 1. Zasady UI
 

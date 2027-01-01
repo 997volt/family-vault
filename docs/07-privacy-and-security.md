@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 4:** UI pozwala edytować i jawnie zapisywać vault; CLI/MCP działają domyślnie read-only, a zapis wymaga `--allow-write`. Audyt jest opcjonalny i lokalny.
+> **Stan Phase 5:** UI pozwala edytować, importować Markdown i wyszukiwać pełnotekstowo; CLI/MCP działają domyślnie read-only, a zapis wymaga `--allow-write`. ZIP i indeks są importowane/eksportowane z walidacją; audyt jest opcjonalny i lokalny.
 
 ## 1. Model prywatności
 

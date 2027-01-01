@@ -7,7 +7,8 @@
 - **Faza 2 — UI tylko do odczytu:** zakończona. Kod w `app/`, testy Node w `app/tests/`.
 - **Faza 3 — edycja i bezpieczeństwo zapisu:** zakończona. Edytor w `app/`, zapis katalogowy i eksport ZIP.
 - **Faza 4 — MCP i CLI dla agentów:** zakończona. Odczyt i zapis, domyślnie read-only, zapis za `--allow-write`, opcjonalny audyt.
-- **Następna:** Faza 5 — import, eksport, wyszukiwanie.
+- **Faza 5 — import, eksport, wyszukiwanie:** zakończona. Import Markdown, ZIP i indeks, wyszukiwanie pełnotekstowe.
+- **Następna:** Faza 6 — dopracowanie i rozszerzenia.
 
 ## Faza 1 — fundament danych (zakończona)
 
@@ -95,7 +96,9 @@ Kryteria wyjścia:
 - testy MCP/CLI,
 - dokumentacja konfiguracji klienta.
 
-## Faza 5 — import, eksport, wyszukiwanie
+## Faza 5 — import, eksport, wyszukiwanie (zakończona)
+
+> Zrealizowane: import Markdown (CLI/MCP/UI), bezpieczny round-trip ZIP (CLI/UI), eksport/import indeksu, wyszukiwanie pełnotekstowe w UI i API, raporty błędów/ostrzeżeń.
 
 Zakres:
 
