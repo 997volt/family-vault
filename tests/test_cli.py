@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from family_vault.storage import Vault
@@ -400,6 +401,141 @@ class CliTests(unittest.TestCase):
             )
             self.assertEqual(deleted.returncode, 0, deleted.stderr)
             self.assertEqual(vault.list_research(), [])
+
+
+    def test_export_zip_privacy_filter_and_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            vault.update_dossier("d_example", fields={"privacy": "private"})
+            archive = root / "public.zip"
+            completed = run_cli(
+                vault.root,
+                "--allow-write",
+                "export-zip",
+                "--output",
+                str(archive),
+                "--privacy",
+                "public",
+                "--redact",
+                "notes,urls",
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            result = json.loads(completed.stdout)
+            self.assertEqual(result["privacy"], "public")
+            self.assertIn("d_example", result["omitted"]["dossiers"])
+            self.assertIn("notes", result["redacted"])
+            with zipfile.ZipFile(archive) as handle:
+                index = json.loads(handle.read("family-vault.json"))
+            self.assertEqual(index["dossiers"], [])
+            self.assertEqual(index["people"][0]["notes"], "")
+
+
+    def test_editor_profile_allows_update_but_blocks_destructive_and_media(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            created = run_cli(
+                vault.root,
+                "--profile",
+                "editor",
+                "create-person",
+                "--data",
+                '{"displayName":"Editor person"}',
+            )
+            self.assertEqual(created.returncode, 0, created.stderr)
+            person_id = json.loads(created.stdout)["person"]["id"]
+            denied = run_cli(
+                vault.root,
+                "--profile",
+                "editor",
+                "delete-person",
+                "--id",
+                person_id,
+            )
+            self.assertEqual(denied.returncode, 1)
+            self.assertIn("editor profile", json.loads(denied.stderr)["error"])
+            media = run_cli(
+                vault.root,
+                "--profile",
+                "editor",
+                "import-media",
+                "--file",
+                str(Path(tmp) / "missing.png"),
+            )
+            self.assertEqual(media.returncode, 1)
+            self.assertIn("editor profile", json.loads(media.stderr)["error"])
+            research = run_cli(
+                vault.root,
+                "--profile",
+                "editor",
+                "add-research",
+                "--data",
+                '{"question":"Editor research"}',
+            )
+            self.assertEqual(research.returncode, 0, research.stderr)
+
+    def test_profile_validation_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            both = run_cli(vault.root, "--profile", "reader", "--allow-write", "info")
+            self.assertEqual(both.returncode, 1)
+            self.assertIn("equivalent", json.loads(both.stderr)["error"])
+            read_only = run_cli(vault.root, "--profile", "admin", "--read-only", "info")
+            self.assertEqual(read_only.returncode, 1)
+            self.assertIn("write profile", json.loads(read_only.stderr)["error"])
+
+
+    def test_import_csv_reports_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            completed = run_cli(
+                vault.root,
+                "--profile",
+                "editor",
+                "import-csv",
+                "--kind",
+                "people",
+                "--content",
+                "id,displayName,sources\np_three,CSV Person,s_one\np_four,Bad Person,s_missing\n",
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            report = json.loads(completed.stdout)
+            self.assertEqual(report["imported"], 1)
+            self.assertEqual(report["ids"], ["p_three"])
+            self.assertEqual(len(report["errors"]), 1)
+
+
+    def test_import_gedcom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            content = (
+                "0 @I1@ INDI\n1 NAME Jan /Kowalski/\n1 SEX M\n"
+                "0 @I2@ INDI\n1 NAME Anna /Nowak/\n1 SEX F\n"
+                "0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n0 TRLR\n"
+            )
+            completed = run_cli(
+                vault.root,
+                "--profile",
+                "editor",
+                "import-gedcom",
+                "--content",
+                content,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            report = json.loads(completed.stdout)
+            self.assertEqual(report["imported"]["people"], 2)
+            self.assertEqual(report["imported"]["relationships"], 1)
+
+
+    def test_hide_private_filters_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            dossiers = run_cli(vault.root, "--hide-private", "dossiers")
+            self.assertEqual(dossiers.returncode, 0, dossiers.stderr)
+            self.assertEqual(json.loads(dossiers.stdout), [])
+            index = run_cli(vault.root, "--hide-private", "export-index")
+            self.assertEqual(index.returncode, 1)
+            self.assertIn("hide-private", json.loads(index.stderr)["error"])
 
 
 

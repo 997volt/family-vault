@@ -40,6 +40,8 @@ WRITE_TOOL_NAMES = {
     "import_index",
     "import_media",
     "delete_media",
+    "import_csv",
+    "import_gedcom",
     "add_research",
     "update_research",
     "delete_research",

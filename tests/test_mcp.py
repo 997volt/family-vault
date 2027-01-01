@@ -454,6 +454,167 @@ class McpTests(unittest.TestCase):
             self.assertEqual(research[0]["question"], "MCP research")
 
 
+    def test_editor_profile_tool_visibility_and_delete_denial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            messages = [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "create_person",
+                        "arguments": {"data": {"displayName": "MCP editor"}},
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "delete_person", "arguments": {"id": "p_one"}},
+                },
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--profile",
+                    "editor",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            responses = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+            by_id = {response["id"]: response for response in responses}
+            names = {tool["name"] for tool in by_id[1]["result"]["tools"]}
+            self.assertIn("create_person", names)
+            self.assertNotIn("delete_person", names)
+            self.assertNotIn("import_media", names)
+            self.assertFalse(by_id[2]["result"]["isError"])
+            self.assertTrue(by_id[3]["result"]["isError"])
+
+
+    def test_mcp_import_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "import_csv",
+                        "arguments": {
+                            "kind": "sources",
+                            "content": "id,title\ns_two,MCP source\n",
+                        },
+                    },
+                }
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--profile",
+                    "editor",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            response = json.loads(completed.stdout.splitlines()[0])
+            self.assertFalse(response["result"]["isError"])
+            report = json.loads(response["result"]["content"][0]["text"])
+            self.assertEqual(report["imported"], 1)
+
+
+    def test_mcp_import_gedcom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            content = "0 @I1@ INDI\n1 NAME Jan /Kowalski/\n1 SEX M\n0 TRLR\n"
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "import_gedcom",
+                        "arguments": {"content": content},
+                    },
+                }
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--profile",
+                    "editor",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            response = json.loads(completed.stdout.splitlines()[0])
+            self.assertFalse(response["result"]["isError"])
+            report = json.loads(response["result"]["content"][0]["text"])
+            self.assertEqual(report["imported"]["people"], 1)
+
+
+    def test_mcp_hide_private_filters_dossiers_and_blocks_export_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "list_dossiers", "arguments": {}},
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "export_index", "arguments": {}},
+                },
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--hide-private",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            responses = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+            by_id = {response["id"]: response for response in responses}
+            self.assertEqual(json.loads(by_id[1]["result"]["content"][0]["text"]), [])
+            self.assertTrue(by_id[2]["result"]["isError"])
+
+
 
 if __name__ == "__main__":
     unittest.main()

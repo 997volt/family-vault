@@ -6,7 +6,9 @@ revision to prevent silent overwrites.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -34,6 +36,9 @@ from .schema import (
     normalize_dossier,
     normalize_index,
     normalize_media,
+    normalize_person,
+    normalize_relationship,
+    normalize_source,
     utc_now,
 )
 from .validation import validate_index
@@ -98,11 +103,211 @@ def _atomic_write_text(path: Path, text: str, mode: int = 0o600) -> None:
     _atomic_write_bytes(path, text.encode("utf-8"), mode)
 
 
+def _csv_list(value: Any) -> list[str]:
+    return [part.strip() for part in re.split(r"[;|]", str(value or "")) if part.strip()]
+
+
+def _csv_event(row: dict[str, Any], prefix: str) -> dict[str, Any]:
+    date_text = str(row.get(prefix + "Date") or "").strip()
+    year_raw = str(row.get(prefix + "Year") or "").strip()
+    year = None
+    if year_raw:
+        try:
+            year = int(year_raw)
+        except ValueError as exc:
+            raise ValueError(f"{prefix}Year must be an integer") from exc
+    return {
+        "date": {
+            "text": date_text,
+            "year": year,
+            "qualifier": str(row.get(prefix + "Qualifier") or "unknown").strip() or "unknown",
+        },
+        "place": str(row.get(prefix + "Place") or "").strip(),
+    }
+
+
+def _csv_record(kind: str, row: dict[str, Any]) -> dict[str, Any]:
+    get = lambda key: str(row.get(key) or "").strip()
+    if kind == "people":
+        display = get("displayName") or " ".join(
+            part for part in (get("firstName"), get("lastName")) if part
+        )
+        record: dict[str, Any] = {
+            "displayName": display,
+            "altNames": _csv_list(get("altNames")),
+            "sex": get("sex") or "U",
+            "birth": _csv_event(row, "birth"),
+            "death": _csv_event(row, "death"),
+            "burial": _csv_event(row, "burial"),
+            "occupations": _csv_list(get("occupations")),
+            "notes": get("notes"),
+            "sources": _csv_list(get("sources")),
+        }
+        if get("id"):
+            record["id"] = get("id")
+        if get("confidence"):
+            record["confidence"] = get("confidence")
+        return record
+    if kind == "relationships":
+        rel_type = get("type")
+        if rel_type == "parent-child":
+            record = {
+                "type": rel_type,
+                "parent": get("parent"),
+                "child": get("child"),
+                "qualifier": get("qualifier") or "unknown",
+                "confidence": get("confidence") or "unknown",
+                "notes": get("notes"),
+                "sources": _csv_list(get("sources")),
+            }
+        elif rel_type == "spouse":
+            record = {
+                "type": rel_type,
+                "personA": get("personA"),
+                "personB": get("personB"),
+                "status": get("status") or "unknown",
+                "confidence": get("confidence") or "unknown",
+                "notes": get("notes"),
+                "sources": _csv_list(get("sources")),
+            }
+        else:
+            raise ValueError("relationship type must be parent-child or spouse")
+        if get("id"):
+            record["id"] = get("id")
+        return record
+    if kind == "sources":
+        record = {field: get(field) for field in (
+            "title", "author", "publication", "date", "url", "citation", "accessed", "notes"
+        )}
+        if get("id"):
+            record["id"] = get("id")
+        return record
+    raise ValueError(f"unsupported CSV kind: {kind}")
+
+
+def _csv_rows(content: str) -> list[tuple[int, dict[str, Any]]]:
+    if not isinstance(content, str) or not content.strip():
+        raise VaultError("CSV content must be a non-empty string")
+    if content.startswith("\ufeff"):
+        content = content[1:]
+    sample = "\n".join(content.splitlines()[:20])
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(content), dialect=dialect)
+    if not reader.fieldnames:
+        raise VaultError("CSV must have a header row")
+    rows: list[tuple[int, dict[str, Any]]] = []
+    for row in reader:
+        if not any(str(value or "").strip() for value in row.values() if isinstance(value, str)):
+            continue
+        rows.append((reader.line_num, row))
+    return rows
+
+
+def _gedcom_line(raw: str) -> tuple[int, str, str, str]:
+    match = re.match(
+        r"^\s*(\d+)\s+(?:(@[^@]+@)\s+)?([A-Za-z0-9_]+)(?:\s+(.*))?$",
+        raw,
+    )
+    if not match:
+        raise ValueError(f"invalid GEDCOM line: {raw!r}")
+    return (
+        int(match.group(1)),
+        match.group(2) or "",
+        match.group(3),
+        (match.group(4) or "").strip(),
+    )
+
+
+def _gedcom_date(value: str) -> dict[str, Any]:
+    text = value.strip()
+    year_match = re.search(r"\b(1[0-9]{3}|2[0-9]{3})\b", text)
+    year = int(year_match.group(1)) if year_match else None
+    qualifier = "unknown"
+    upper = text.upper()
+    if upper.startswith("ABT"):
+        qualifier = "approx"
+    elif upper.startswith("BEF"):
+        qualifier = "before"
+    elif upper.startswith("AFT"):
+        qualifier = "after"
+    elif year is not None:
+        qualifier = "exact"
+    return {"text": text, "year": year, "qualifier": qualifier}
+
+
+def _parse_gedcom(content: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if not isinstance(content, str) or not content.strip():
+        raise VaultError("GEDCOM content must be a non-empty string")
+    people: list[dict[str, Any]] = []
+    families: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    current_event: str | None = None
+    last_record: tuple[str, dict[str, Any]] | None = None
+    for raw in content.splitlines():
+        if not raw.strip():
+            continue
+        try:
+            level, xref, tag, value = _gedcom_line(raw)
+        except ValueError as exc:
+            raise VaultError(str(exc)) from exc
+        if level == 0:
+            current_event = None
+            current = None
+            last_record = None
+            if xref and tag == "INDI":
+                current = {
+                    "xref": xref,
+                    "names": [],
+                    "sex": "U",
+                    "birth": None,
+                    "death": None,
+                    "burial": None,
+                    "notes": [],
+                }
+                people.append(current)
+                last_record = ("people", current)
+            elif xref and tag == "FAM":
+                current = {"xref": xref, "husb": [], "wife": [], "chil": []}
+                families.append(current)
+                last_record = ("families", current)
+            continue
+        if current is None:
+            continue
+        if level == 1:
+            if tag in ("BIRT", "DEAT", "BURI"):
+                current_event = {"BIRT": "birth", "DEAT": "death", "BURI": "burial"}[tag]
+            else:
+                current_event = None
+                if tag == "NAME" and value:
+                    current["names"].append(value)
+                elif tag == "SEX" and value:
+                    current["sex"] = value.upper()[:1] if value.upper()[:1] in ("M", "F", "X") else "U"
+                elif tag in ("HUSB", "WIFE", "CHIL") and value:
+                    current[{"HUSB": "husb", "WIFE": "wife", "CHIL": "chil"}[tag]].append(value)
+                elif tag == "NOTE" and value:
+                    current["notes"].append(value)
+            continue
+        if level == 2 and current_event and tag in ("DATE", "PLAC"):
+            event = current.get(current_event)
+            if not isinstance(event, dict):
+                event = {"date": {"text": "", "year": None, "qualifier": "unknown"}, "place": ""}
+                current[current_event] = event
+            if tag == "DATE":
+                event["date"] = _gedcom_date(value)
+            else:
+                event["place"] = value
+    return people, families
+
+
 class Vault:
     """A local Family Vault directory."""
 
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, *, hide_private: bool = False):
         self.root = Path(root).expanduser().resolve()
+        self.hide_private = bool(hide_private)
         if self.root.exists() and not self.root.is_dir():
             raise VaultError(f"vault root is not a directory: {self.root}")
         self.index_path = self.root / INDEX_FILENAME
@@ -327,8 +532,21 @@ class Vault:
                 return dossier
         raise VaultError(f"dossier not found: {dossier_id}")
 
+    def _dossier_visible(self, dossier: dict[str, Any]) -> bool:
+        return not self.hide_private or dossier.get("privacy", "private") != "private"
+
+    def _media_visible(self, media: dict[str, Any]) -> bool:
+        return not self.hide_private or media.get("privacy", "private") != "private"
+
+    def export_index_data(self) -> dict[str, Any]:
+        if self.hide_private:
+            raise VaultError("export-index is disabled while --hide-private is active")
+        return self.load_index()
+
     def get_info(self) -> dict[str, Any]:
         index = self._load_valid_index()
+        dossiers = [item for item in index["dossiers"] if self._dossier_visible(item)]
+        media = [item for item in index.get("media", []) if self._media_visible(item)]
         return {
             "schema": index["schema"],
             "revision": index["revision"],
@@ -338,8 +556,8 @@ class Vault:
                 "relationships": len(index["relationships"]),
                 "events": len(index["events"]),
                 "sources": len(index["sources"]),
-                "dossiers": len(index["dossiers"]),
-                "media": len(index.get("media", [])),
+                "dossiers": len(dossiers),
+                "media": len(media),
                 "research": len(index.get("research", [])),
             },
         }
@@ -374,17 +592,44 @@ class Vault:
         return events
 
     def list_dossiers(self) -> list[dict[str, Any]]:
-        return self._load_valid_index()["dossiers"]
+        return [
+            item
+            for item in self._load_valid_index()["dossiers"]
+            if self._dossier_visible(item)
+        ]
 
     def list_media(self) -> list[dict[str, Any]]:
-        return self._load_valid_index().get("media", [])
+        return [
+            item
+            for item in self._load_valid_index().get("media", [])
+            if self._media_visible(item)
+        ]
 
     def list_research(self) -> list[dict[str, Any]]:
-        return self._load_valid_index().get("research", [])
+        items = self._load_valid_index().get("research", [])
+        if not self.hide_private:
+            return items
+        visible_dossiers = {
+            dossier["id"]
+            for dossier in self._load_valid_index()["dossiers"]
+            if self._dossier_visible(dossier)
+        }
+        result = []
+        for item in items:
+            clone = dict(item)
+            clone["dossierIds"] = [
+                dossier_id
+                for dossier_id in item.get("dossierIds", [])
+                if dossier_id in visible_dossiers
+            ]
+            result.append(clone)
+        return result
 
     def get_dossier(self, dossier_id: str) -> dict[str, Any]:
         index = self._load_valid_index()
         metadata = self._find_dossier(index, dossier_id)
+        if not self._dossier_visible(metadata):
+            raise VaultError(f"dossier not available: {dossier_id}")
         path = self._dossier_path(metadata)
         if not path.is_file():
             raise VaultError(f"dossier file not found: {metadata['file']}")
@@ -444,6 +689,8 @@ class Vault:
         index = self._load_valid_index()
         result = []
         for metadata in index["dossiers"]:
+            if not self._dossier_visible(metadata):
+                continue
             path = self._dossier_path(metadata)
             try:
                 content = path.read_text(encoding="utf-8")
@@ -489,6 +736,7 @@ class Vault:
                         "snippet": "",
                     }
                     for dossier in index["dossiers"]
+                    if self._dossier_visible(dossier)
                 ],
             }
         people = []
@@ -538,6 +786,8 @@ class Vault:
                 sources.append(source)
         dossiers = []
         for metadata in index["dossiers"]:
+            if not self._dossier_visible(metadata):
+                continue
             path = self._dossier_path(metadata)
             try:
                 content = path.read_text(encoding="utf-8")
@@ -630,6 +880,8 @@ class Vault:
                 metadata = normalize_dossier(dossier)
             except SchemaError as exc:
                 raise VaultError(str(exc)) from exc
+            if self.hide_private and metadata.get("privacy") == "private":
+                raise VaultError("private dossiers are hidden by --hide-private")
             if not metadata["id"]:
                 metadata["id"] = new_id("d")
             if not ID_PATTERNS["dossier"].match(metadata["id"]):
@@ -689,6 +941,8 @@ class Vault:
                     f"on disk {current_revision!r}"
                 )
             metadata = self._find_dossier(index, dossier_id)
+            if not self._dossier_visible(metadata):
+                raise VaultError(f"dossier not available: {dossier_id}")
             path = self._dossier_path(metadata)
             if not path.is_file():
                 raise VaultError(f"dossier file not found: {metadata['file']}")
@@ -902,6 +1156,8 @@ class Vault:
                 media = normalize_media(raw)
             except SchemaError as exc:
                 raise VaultError(str(exc)) from exc
+            if self.hide_private and media.get("privacy") == "private":
+                raise VaultError("private media are hidden by --hide-private")
             if not media["id"]:
                 media["id"] = new_id("m")
             if not ID_PATTERNS["media"].match(media["id"]):
@@ -966,6 +1222,8 @@ class Vault:
             )
             if media is None:
                 raise VaultError(f"media not found: {media_id}")
+            if not self._media_visible(media):
+                raise VaultError(f"media not available: {media_id}")
             file_value = media.get("file", "")
             if not isinstance(file_value, str) or not file_value.startswith("media/"):
                 raise VaultError(f"invalid media file: {file_value!r}")
@@ -1214,6 +1472,137 @@ class Vault:
                 return match.group(1).strip()
         return ""
 
+    def import_gedcom(
+        self,
+        content: str,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Import GEDCOM individuals and family links (HUSB/WIFE/CHIL).
+
+        Only core data is imported: names, sex, birth/death/burial date/place,
+        notes and parent-child/spouse relationships. Existing records are kept.
+        """
+        people_records, families = _parse_gedcom(content)
+        index, base = self._load_for_write(expected_revision)
+        person_ids: dict[str, str] = {}
+        imported_people: list[dict[str, Any]] = []
+        for record in people_records:
+            person_id = self._generate_id(index, "people", "p")
+            names = record["names"]
+            display = " ".join(names[0].replace("/", " ").split()) if names else "NN"
+            person = normalize_person({
+                "id": person_id,
+                "displayName": display or "NN",
+                "altNames": names[1:],
+                "sex": record["sex"],
+                "birth": record["birth"],
+                "death": record["death"],
+                "burial": record["burial"],
+                "notes": "\n".join(record["notes"]),
+            })
+            index["people"].append(person)
+            person_ids[record["xref"]] = person_id
+            imported_people.append(person)
+        imported_relationships: list[str] = []
+        skipped_families: list[str] = []
+        for family in families:
+            husb = person_ids.get(family["husb"][0]) if family["husb"] else None
+            wife = person_ids.get(family["wife"][0]) if family["wife"] else None
+            if husb and wife:
+                rel = normalize_relationship({
+                    "id": self._generate_id(index, "relationships", "r"),
+                    "type": "spouse",
+                    "personA": husb,
+                    "personB": wife,
+                })
+                index["relationships"].append(rel)
+                imported_relationships.append(rel["id"])
+            children = [person_ids[child] for child in family["chil"] if child in person_ids]
+            if family["chil"] and len(children) != len(family["chil"]):
+                skipped_families.append(family["xref"])
+            for parent in (husb, wife):
+                if not parent:
+                    continue
+                for child in children:
+                    rel = normalize_relationship({
+                        "id": self._generate_id(index, "relationships", "r"),
+                        "type": "parent-child",
+                        "parent": parent,
+                        "child": child,
+                    })
+                    index["relationships"].append(rel)
+                    imported_relationships.append(rel["id"])
+        report = validate_index(index)
+        if not report["ok"]:
+            raise VaultError("GEDCOM import validation failed: " + "; ".join(report["errors"][:5]))
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "kind": "gedcom",
+            "imported": {
+                "people": len(imported_people),
+                "relationships": len(imported_relationships),
+            },
+            "skippedFamilies": skipped_families,
+        }
+
+    def import_csv(
+        self,
+        kind: str,
+        content: str,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Import people, relationships or sources from CSV; invalid rows are reported.
+
+        Rows are validated one by one and valid rows are saved in a single revision.
+        Unknown columns are ignored. List fields use semicolons (or pipes).
+        """
+        if kind not in ("people", "relationships", "sources"):
+            raise VaultError("CSV kind must be people, relationships or sources")
+        rows = _csv_rows(content)
+        key = kind
+        prefix = {"people": "p", "relationships": "r", "sources": "s"}[kind]
+        index, base = self._load_for_write(expected_revision)
+        imported: list[str] = []
+        errors: list[str] = []
+        normalizers = {
+            "people": normalize_person,
+            "relationships": normalize_relationship,
+            "sources": normalize_source,
+        }
+        for line, row in rows:
+            try:
+                record = normalizers[kind](_csv_record(kind, row))
+            except (ValueError, SchemaError) as exc:
+                errors.append(f"line {line}: {exc}")
+                continue
+            if not record.get("id"):
+                record["id"] = self._generate_id(index, key, prefix)
+            index[key].append(record)
+            report = validate_index(index)
+            if not report["ok"]:
+                index[key].pop()
+                message = report["errors"][0] if report["errors"] else "validation failed"
+                errors.append(f"line {line}: {message}")
+                continue
+            imported.append(record["id"])
+        if not imported:
+            return {
+                "revision": index["revision"],
+                "kind": kind,
+                "imported": 0,
+                "ids": [],
+                "errors": errors,
+            }
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "kind": kind,
+            "imported": len(imported),
+            "ids": imported,
+            "errors": errors,
+        }
+
     def import_markdown(
         self,
         data: Any,
@@ -1304,6 +1693,10 @@ class Vault:
                     f"on disk {current_revision!r}"
                 )
             metadata = self._find_dossier(index, dossier_id)
+            if not self._dossier_visible(metadata):
+                raise VaultError(f"dossier not available: {dossier_id}")
+            if self.hide_private and cleaned and cleaned.get("privacy") == "private":
+                raise VaultError("private dossiers are hidden by --hide-private")
             path = self._dossier_path(metadata)
             previous_bytes: bytes | None = None
             file_changed = False
@@ -1358,6 +1751,8 @@ class Vault:
                     f"on disk {current_revision!r}"
                 )
             metadata = self._find_dossier(index, dossier_id)
+            if not self._dossier_visible(metadata):
+                raise VaultError(f"dossier not available: {dossier_id}")
             path = self._dossier_path(metadata)
             if not path.is_file():
                 raise VaultError(f"dossier file not found: {metadata['file']}")

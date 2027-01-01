@@ -7,6 +7,7 @@ directory before validation and rename.
 """
 from __future__ import annotations
 
+import copy
 import io
 import json
 import os
@@ -22,6 +23,8 @@ from .validation import validate_index
 
 MAX_ENTRIES = 10_000
 MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+PRIVACY_ORDER = {"public": 0, "family": 1, "private": 2}
+REDACT_FIELDS = frozenset({"notes", "urls", "citations", "descriptions", "all"})
 
 
 def _safe_zip_name(name: str) -> str:
@@ -66,8 +69,111 @@ def _read_members(path: Path) -> tuple[list[str], dict[str, bytes]]:
         return names, members
 
 
-def export_vault_zip(vault: Vault, output: str | Path) -> dict[str, Any]:
-    """Write a portable vault ZIP outside the vault directory."""
+def _parse_redactions(redact: Any) -> set[str]:
+    if redact is None:
+        return set()
+    if isinstance(redact, str):
+        items = [item.strip() for item in redact.split(",") if item.strip()]
+    elif isinstance(redact, (list, tuple, set)):
+        items = [str(item).strip() for item in redact if str(item).strip()]
+    else:
+        raise VaultError("redact must be a string or a list of field names")
+    unknown = set(items) - REDACT_FIELDS
+    if unknown:
+        raise VaultError(f"unknown redaction field(s): {', '.join(sorted(unknown))}")
+    if "all" in items:
+        return {"notes", "urls", "citations", "descriptions"}
+    return set(items)
+
+
+def _apply_redactions(index: dict[str, Any], redactions: set[str]) -> None:
+    if not redactions:
+        return
+    if "notes" in redactions:
+        for collection in ("people", "relationships", "sources", "research"):
+            for item in index.get(collection, []):
+                item["notes"] = ""
+    if "urls" in redactions:
+        for source in index.get("sources", []):
+            source["url"] = ""
+    if "citations" in redactions:
+        for source in index.get("sources", []):
+            source["citation"] = ""
+    if "descriptions" in redactions:
+        for event in index.get("events", []):
+            event["description"] = ""
+        for media in index.get("media", []):
+            media["description"] = ""
+
+
+def _filtered_index(
+    index: dict[str, Any],
+    *,
+    privacy: str,
+    redactions: set[str],
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    if privacy not in PRIVACY_ORDER:
+        raise VaultError(
+            f"privacy must be one of {', '.join(PRIVACY_ORDER)}"
+        )
+    limit = PRIVACY_ORDER[privacy]
+    filtered = copy.deepcopy(index)
+    omitted_dossiers = [
+        dossier["id"]
+        for dossier in index.get("dossiers", [])
+        if PRIVACY_ORDER.get(dossier.get("privacy", "private"), 2) > limit
+    ]
+    kept_dossier_ids = {
+        dossier["id"]
+        for dossier in index.get("dossiers", [])
+        if dossier["id"] not in set(omitted_dossiers)
+    }
+    omitted_media = []
+    for media in index.get("media", []):
+        if PRIVACY_ORDER.get(media.get("privacy", "private"), 2) > limit:
+            omitted_media.append(media["id"])
+        elif media.get("dossierId") and media.get("dossierId") not in kept_dossier_ids:
+            omitted_media.append(media["id"])
+    omitted_media_set = set(omitted_media)
+    filtered["dossiers"] = [
+        dossier
+        for dossier in filtered.get("dossiers", [])
+        if dossier["id"] not in set(omitted_dossiers)
+    ]
+    filtered["media"] = [
+        media
+        for media in filtered.get("media", [])
+        if media["id"] not in omitted_media_set
+    ]
+    for research in filtered.get("research", []):
+        research["dossierIds"] = [
+            dossier_id
+            for dossier_id in research.get("dossierIds", [])
+            if dossier_id not in set(omitted_dossiers)
+        ]
+    _apply_redactions(filtered, redactions)
+    validation = validate_index(filtered)
+    if validation["errors"]:
+        raise VaultError(
+            "filtered vault validation failed: " + "; ".join(validation["errors"][:5])
+        )
+    return filtered, omitted_dossiers, omitted_media
+
+
+def export_vault_zip(
+    vault: Vault,
+    output: str | Path,
+    *,
+    privacy: str = "private",
+    redact: Any = None,
+) -> dict[str, Any]:
+    """Write a portable vault ZIP outside the vault directory.
+
+    ``privacy`` is a maximum visibility: public exports only public dossiers
+    and media, family adds family items, private exports everything. ``redact``
+    can remove selected note/url/citation/description fields from the exported
+    index; dossier Markdown bodies are never partially redacted.
+    """
     target = Path(output).expanduser().resolve()
     if target.is_relative_to(vault.root):
         raise VaultError("export target must be outside the vault directory")
@@ -77,40 +183,53 @@ def export_vault_zip(vault: Vault, output: str | Path) -> dict[str, Any]:
             "vault validation failed: " + "; ".join(report["errors"][:5])
         )
     index = vault.load_index()
+    redactions = _parse_redactions(redact)
+    filtered, omitted_dossiers, omitted_media = _filtered_index(
+        index, privacy=privacy, redactions=redactions
+    )
     if vault.dossiers_dir.is_symlink():
         raise VaultError("dossiers directory must not be a symlink")
     media_dir = vault.root / "media"
     if media_dir.is_symlink():
         raise VaultError("media directory must not be a symlink")
-    media_files: list[Path] = []
-    if media_dir.exists():
-        if not media_dir.is_dir():
-            raise VaultError("media path is not a directory")
-        for path in sorted(media_dir.rglob("*")):
-            if not path.is_file():
-                continue
-            if path.is_symlink():
-                raise VaultError(f"media file must be a regular file: {path}")
-            rel = path.relative_to(vault.root)
-            if len(rel.parts) != 3:
-                raise VaultError(f"unsupported media path: {rel}")
-            media_files.append(path)
+    dossier_ids = {item["id"] for item in filtered.get("dossiers", [])}
+    media_ids = {item["id"] for item in filtered.get("media", [])}
+    included_dossiers: list[Path] = []
+    for dossier in filtered.get("dossiers", []):
+        path = vault.root / dossier["file"]
+        if path.is_symlink() or not path.is_file():
+            raise VaultError(f"dossier file must be a regular file: {dossier['file']}")
+        included_dossiers.append(path)
+    included_media: list[Path] = []
+    if media_dir.exists() and not media_dir.is_dir():
+        raise VaultError("media path is not a directory")
+    for media in filtered.get("media", []):
+        path = vault.root / media["file"]
+        if path.is_symlink() or not path.is_file():
+            raise VaultError(f"media file must be a regular file: {media['file']}")
+        included_media.append(path)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("family-vault.json", vault.index_path.read_bytes())
-        for path in sorted(vault.dossiers_dir.glob("*.md")):
-            if path.is_symlink() or not path.is_file():
-                raise VaultError(f"dossier file must be a regular file: {path.name}")
+        archive.writestr(
+            "family-vault.json",
+            json.dumps(filtered, ensure_ascii=False, indent=2) + "\n",
+        )
+        for path in included_dossiers:
             archive.writestr(f"dossiers/{path.name}", path.read_bytes())
-        for path in media_files:
-            rel = path.relative_to(vault.root).as_posix()
-            archive.writestr(rel, path.read_bytes())
+        for path in included_media:
+            archive.writestr(path.relative_to(vault.root).as_posix(), path.read_bytes())
     _atomic_write_bytes(target, buffer.getvalue())
     return {
         "ok": True,
         "output": str(target),
         "revision": index["revision"],
-        "files": len(list(vault.dossiers_dir.glob("*.md"))) + len(media_files) + 1,
+        "privacy": privacy,
+        "redacted": sorted(redactions),
+        "omitted": {
+            "dossiers": sorted(omitted_dossiers),
+            "media": sorted(omitted_media),
+        },
+        "files": len(included_dossiers) + len(included_media) + 1,
         "warnings": report["warnings"],
     }
 

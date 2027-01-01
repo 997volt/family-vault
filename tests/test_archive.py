@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 import zipfile
@@ -36,6 +37,66 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(restored.load_index()["revision"], vault.load_index()["revision"])
             self.assertEqual(restored.get_dossier("d_example")["content"], SAMPLE_CONTENT)
             self.assertTrue(restored.validate()["ok"])
+
+    def test_privacy_filter_omits_private_dossiers_and_media(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            vault.update_dossier("d_example", fields={"privacy": "private"})
+            media = vault.import_media_bytes(
+                b"media body", "scan.png", {"kind": "image", "dossierId": "d_example"}
+            )
+            public_zip = root / "public.zip"
+            exported = export_vault_zip(vault, public_zip, privacy="public")
+            self.assertEqual(exported["omitted"]["dossiers"], ["d_example"])
+            self.assertEqual(exported["omitted"]["media"], [media["media"]["id"]])
+            with zipfile.ZipFile(public_zip) as archive:
+                index = json.loads(archive.read("family-vault.json"))
+                self.assertEqual(index["dossiers"], [])
+                self.assertEqual(index["media"], [])
+                self.assertNotIn("dossiers/d_example.md", archive.namelist())
+            imported = import_vault_zip(public_zip, root / "public-vault")
+            self.assertEqual(imported["counts"]["dossiers"], 0)
+
+    def test_family_privacy_includes_family_but_not_private(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            vault.update_dossier("d_example", fields={"privacy": "family"})
+            archive = root / "family.zip"
+            exported = export_vault_zip(vault, archive, privacy="family")
+            self.assertEqual(exported["omitted"]["dossiers"], [])
+            with zipfile.ZipFile(archive) as handle:
+                index = json.loads(handle.read("family-vault.json"))
+                self.assertEqual(len(index["dossiers"]), 1)
+
+    def test_redaction_clears_selected_fields_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            source = vault.load_index()["sources"][0]
+            source["url"] = "https://example.test/source"
+            source["citation"] = "Synthetic citation"
+            source["notes"] = "Synthetic note"
+            index = vault.load_index()
+            index["sources"][0] = source
+            vault.save_index(index)
+            archive = root / "redacted.zip"
+            export_vault_zip(vault, archive, redact="notes,urls,citations")
+            with zipfile.ZipFile(archive) as handle:
+                exported_index = json.loads(handle.read("family-vault.json"))
+            self.assertEqual(exported_index["sources"][0]["notes"], "")
+            self.assertEqual(exported_index["sources"][0]["url"], "")
+            self.assertEqual(exported_index["sources"][0]["citation"], "")
+            self.assertEqual(vault.load_index()["sources"][0]["notes"], "Synthetic note")
+
+    def test_invalid_privacy_or_redaction_is_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            with self.assertRaises(VaultError):
+                export_vault_zip(vault, Path(tmp) / "a.zip", privacy="secret")
+            with self.assertRaises(VaultError):
+                export_vault_zip(vault, Path(tmp) / "b.zip", redact="unknown")
 
     def test_export_inside_vault_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

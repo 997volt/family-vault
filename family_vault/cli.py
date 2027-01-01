@@ -17,6 +17,24 @@ from .archive import export_vault_zip, import_vault_zip
 from .audit import append_audit
 from .storage import Vault, VaultError
 
+EDITOR_COMMANDS = {
+    "create-person",
+    "update-person",
+    "add-relationship",
+    "update-relationship",
+    "add-event",
+    "update-event",
+    "add-source",
+    "update-source",
+    "create-dossier",
+    "update-dossier",
+    "import-markdown",
+    "import-csv",
+    "import-gedcom",
+    "add-research",
+    "update-research",
+}
+
 WRITE_COMMANDS = {
     "create-person": "create_person",
     "update-person": "update_person",
@@ -34,6 +52,8 @@ WRITE_COMMANDS = {
     "update-dossier": "update_dossier",
     "delete-dossier": "delete_dossier",
     "import-markdown": "import_markdown",
+    "import-csv": "import_csv",
+    "import-gedcom": "import_gedcom",
     "import-index": "import_index",
     "import-media": "import_media",
     "delete-media": "delete_media",
@@ -118,7 +138,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--allow-write",
         action="store_true",
-        help="enable write commands",
+        help="enable write commands (equivalent to --profile admin)",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=("reader", "editor", "admin"),
+        help="agent permission profile; editor allows create/update but no deletes, media, index or ZIP operations",
+    )
+    parser.add_argument(
+        "--hide-private",
+        action="store_true",
+        help="hide private dossiers and media from reads and block writes to them",
     )
     parser.add_argument(
         "--audit",
@@ -217,6 +247,19 @@ def build_parser() -> argparse.ArgumentParser:
     delete_research = subparsers.add_parser("delete-research", help="delete a research question (write)")
     add_write_arguments(delete_research, identifier=True)
 
+    import_csv = subparsers.add_parser(
+        "import-csv", help="import people, relationships or sources from CSV (write)"
+    )
+    import_csv.add_argument(
+        "--kind", required=True, choices=("people", "relationships", "sources")
+    )
+    add_write_arguments(import_csv, content=True, content_required=True)
+
+    import_gedcom = subparsers.add_parser(
+        "import-gedcom", help="import GEDCOM individuals and family links (write)"
+    )
+    add_write_arguments(import_gedcom, content=True, content_required=True)
+
     import_markdown = subparsers.add_parser(
         "import-markdown", help="import Markdown as a new dossier (write)"
     )
@@ -230,6 +273,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     export_zip = subparsers.add_parser("export-zip", help="export the vault to a ZIP file (write)")
     export_zip.add_argument("--output", required=True, help="output ZIP path outside the vault")
+    export_zip.add_argument(
+        "--privacy",
+        choices=("public", "family", "private"),
+        default="private",
+        help="maximum visibility: public, family (public+family), private (all)",
+    )
+    export_zip.add_argument(
+        "--redact",
+        help="comma-separated index fields to clear: notes,urls,citations,descriptions,all",
+    )
     subparsers.add_parser("import-zip", help="create a new vault from a ZIP file (write)").add_argument(
         "--input", required=True, help="input ZIP path"
     )
@@ -306,6 +359,10 @@ def dispatch_write(vault: Vault, command: str, args: argparse.Namespace) -> dict
         return vault.delete_dossier(args.id, args.expected_revision)
     if command == "import-index":
         return vault.import_index(load_payload(args.data), args.expected_revision)
+    if command == "import-csv":
+        return vault.import_csv(args.kind, load_text(args.content), args.expected_revision)
+    if command == "import-gedcom":
+        return vault.import_gedcom(load_text(args.content), args.expected_revision)
     if command == "import-media":
         metadata = load_payload(args.data) if args.data is not None else {}
         return vault.import_media(args.file, metadata, args.expected_revision)
@@ -339,20 +396,57 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    if args.command in WRITE_COMMANDS and not args.allow_write:
+    if args.profile is not None:
+        profile = args.profile
+        if args.allow_write and profile != "admin":
+            print(
+                json.dumps(
+                    {"error": "--allow-write is equivalent to --profile admin; do not combine it with another profile"},
+                    ensure_ascii=False,
+                ),
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        profile = "admin" if args.allow_write else "reader"
+    if args.read_only and profile != "reader":
         print(
             json.dumps(
-                {"error": f"write command requires --allow-write: {args.command}"},
+                {"error": "--read-only cannot be combined with a write profile"},
                 ensure_ascii=False,
             ),
             file=sys.stderr,
         )
         return 1
-    vault = Vault(args.vault)
+    if args.command in WRITE_COMMANDS:
+        if profile == "reader":
+            print(
+                json.dumps(
+                    {"error": f"write command requires --allow-write or a write profile: {args.command}"},
+                    ensure_ascii=False,
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        if profile == "editor" and args.command not in EDITOR_COMMANDS:
+            print(
+                json.dumps(
+                    {"error": f"command not allowed for editor profile: {args.command}"},
+                    ensure_ascii=False,
+                ),
+                file=sys.stderr,
+            )
+            return 1
+    vault = Vault(args.vault, hide_private=args.hide_private)
     try:
         if args.command in WRITE_COMMANDS:
             if args.command == "export-zip":
-                result = export_vault_zip(vault, args.output)
+                result = export_vault_zip(
+                    vault,
+                    args.output,
+                    privacy=args.privacy,
+                    redact=args.redact,
+                )
             elif args.command == "import-zip":
                 result = import_vault_zip(args.input, args.vault)
             else:
@@ -404,7 +498,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "document":
             print_json(vault.get_dossier(args.id))
         elif args.command == "export-index":
-            print_json(vault.load_index())
+            print_json(vault.export_index_data())
         elif args.command == "validate":
             report = vault.validate()
             print_json(report)
@@ -414,7 +508,8 @@ def main(argv: list[str] | None = None) -> int:
 
             run_mcp(
                 args.vault,
-                allow_write=args.allow_write,
+                profile=profile,
+                hide_private=args.hide_private,
                 audit=args.audit,
             )
         else:  # pragma: no cover - argparse prevents this

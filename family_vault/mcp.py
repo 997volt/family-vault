@@ -215,13 +215,74 @@ WRITE_TOOLS: list[dict[str, Any]] = [
         content=True,
         content_required=True,
     ),
+    {
+        "name": "import_csv",
+        "description": "Import people, relationships or sources from CSV; invalid rows are reported without being saved.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["people", "relationships", "sources"]},
+                "content": {"type": "string"},
+                "expectedRevision": {"type": "integer"},
+            },
+            "required": ["kind", "content"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "import_gedcom",
+        "description": "Import GEDCOM individuals and basic family links (HUSB/WIFE/CHIL).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string"},
+                "expectedRevision": {"type": "integer"},
+            },
+            "required": ["content"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 TOOLS: list[dict[str, Any]] = READ_TOOLS
 
+EDITOR_WRITE_NAMES = {
+    "create_person",
+    "update_person",
+    "add_relationship",
+    "update_relationship",
+    "add_event",
+    "update_event",
+    "add_source",
+    "update_source",
+    "create_dossier",
+    "update_dossier",
+    "import_markdown",
+    "import_csv",
+    "import_gedcom",
+    "add_research",
+    "update_research",
+}
 
-def allowed_tools(allow_write: bool) -> list[dict[str, Any]]:
-    return READ_TOOLS + WRITE_TOOLS if allow_write else READ_TOOLS
+
+def _resolve_profile(profile: str, allow_write: bool | None) -> str:
+    if allow_write is not None:
+        return "admin" if allow_write else "reader"
+    if profile not in {"reader", "editor", "admin"}:
+        raise VaultError(f"unknown profile: {profile}")
+    return profile
+
+
+def allowed_tools(
+    allow_write: bool | None = None,
+    profile: str = "reader",
+) -> list[dict[str, Any]]:
+    resolved = _resolve_profile(profile, allow_write)
+    if resolved == "reader":
+        return READ_TOOLS
+    if resolved == "editor":
+        return READ_TOOLS + [tool for tool in WRITE_TOOLS if tool["name"] in EDITOR_WRITE_NAMES]
+    return READ_TOOLS + WRITE_TOOLS
 
 
 def _identity(result: dict[str, Any]) -> tuple[str, str]:
@@ -248,11 +309,17 @@ def call_tool(
     name: str,
     arguments: dict[str, Any],
     *,
-    allow_write: bool = False,
+    allow_write: bool | None = None,
+    profile: str = "reader",
     audit: bool = False,
 ) -> Any:
+    profile = _resolve_profile(profile, allow_write)
     read_names = {tool["name"] for tool in READ_TOOLS}
-    write_names = {tool["name"] for tool in WRITE_TOOLS}
+    write_names = {tool["name"] for tool in (READ_TOOLS + WRITE_TOOLS)}
+    allowed_write = (
+        profile == "admin"
+        or (profile == "editor" and name in EDITOR_WRITE_NAMES)
+    )
 
     if name in read_names:
         if name == "get_vault_info":
@@ -285,9 +352,9 @@ def call_tool(
         if name == "search_all":
             return vault.search_all(str(arguments.get("query", "")))
         if name == "export_index":
-            return vault.load_index()
+            return vault.export_index_data()
 
-    if name not in write_names or not allow_write:
+    if name not in write_names or not allowed_write:
         raise VaultError(f"unknown tool: {name}")
 
     data = arguments.get("data")
@@ -373,6 +440,17 @@ def call_tool(
             raise VaultError("content must be a string")
         metadata = data if data is not None else {}
         result = vault.import_markdown(metadata, content, expected)
+    elif name == "import_csv":
+        kind = arguments.get("kind")
+        content = arguments.get("content")
+        if not isinstance(kind, str) or not isinstance(content, str):
+            raise VaultError("kind and content must be strings")
+        result = vault.import_csv(kind, content, expected)
+    elif name == "import_gedcom":
+        content = arguments.get("content")
+        if not isinstance(content, str):
+            raise VaultError("content must be a string")
+        result = vault.import_gedcom(content, expected)
     else:  # pragma: no cover - guarded above
         raise VaultError(f"unknown tool: {name}")
 
@@ -398,20 +476,23 @@ def run_mcp(
     *,
     input_stream: TextIO | None = None,
     output_stream: TextIO | None = None,
-    allow_write: bool = False,
+    allow_write: bool | None = None,
+    profile: str = "reader",
+    hide_private: bool = False,
     audit: bool = False,
 ) -> None:
     """Run the MCP stdio loop with read/write tools per the process mode."""
     source = input_stream or sys.stdin
     sink = output_stream or sys.stdout
-    vault = Vault(vault_path)
-    tools = allowed_tools(allow_write)
+    vault = Vault(vault_path, hide_private=hide_private)
+    profile = _resolve_profile(profile, allow_write)
+    tools = allowed_tools(profile=profile)
 
     def send(message: dict[str, Any]) -> None:
         sink.write(json.dumps(message, ensure_ascii=False) + "\n")
         sink.flush()
 
-    mode_text = "Read/write mode via --allow-write." if allow_write else "Read-only mode."
+    mode_text = f"Profile: {profile}."
     for raw_line in source:
         line = raw_line.strip()
         if not line:
@@ -464,7 +545,7 @@ def run_mcp(
                     vault,
                     name,
                     arguments,
-                    allow_write=allow_write,
+                    profile=profile,
                     audit=audit,
                 )
                 send(
@@ -518,7 +599,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-write",
         action="store_true",
-        help="enable write tools",
+        help="enable all write tools (equivalent to --profile admin)",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=("reader", "editor", "admin"),
+        help="agent permission profile; editor permits create/update but no deletes, media, index or ZIP operations",
+    )
+    parser.add_argument(
+        "--hide-private",
+        action="store_true",
+        help="hide private dossiers and media from reads and block writes to them",
     )
     parser.add_argument(
         "--audit",
@@ -527,9 +618,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args(argv)
-    if args.read_only and args.allow_write:
-        parser.error("--read-only and --allow-write cannot be used together")
-    run_mcp(args.vault, allow_write=args.allow_write, audit=args.audit)
+    if args.profile is not None:
+        if args.allow_write and args.profile != "admin":
+            parser.error("--allow-write is equivalent to --profile admin")
+        profile = args.profile
+    else:
+        profile = "admin" if args.allow_write else "reader"
+    if args.read_only and profile != "reader":
+        parser.error("--read-only cannot be combined with a write profile")
+    run_mcp(
+        args.vault,
+        profile=profile,
+        hide_private=args.hide_private,
+        audit=args.audit,
+    )
     return 0
 
 
