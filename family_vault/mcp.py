@@ -95,6 +95,11 @@ READ_TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "export_index",
+        "description": "Return the raw vault index JSON for diagnostics/export.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "search_all",
         "description": "Search people, events, sources, and dossiers together.",
         "inputSchema": {
@@ -115,6 +120,7 @@ def _write_tool(
     data: bool = True,
     optional_data: bool = False,
     content: bool = False,
+    content_required: bool = False,
 ) -> dict[str, Any]:
     properties: dict[str, Any] = {"expectedRevision": {"type": "integer"}}
     required: list[str] = []
@@ -127,6 +133,8 @@ def _write_tool(
         required.append("id")
     if content:
         properties["content"] = {"type": "string"}
+        if content_required:
+            required.append("content")
     return {
         "name": name,
         "description": description,
@@ -165,6 +173,17 @@ WRITE_TOOLS: list[dict[str, Any]] = [
         content=True,
     ),
     _write_tool("delete_dossier", "Delete a dossier and its Markdown file (backup is kept).", identifier=True, data=False),
+    _write_tool(
+        "import_index",
+        "Replace the vault index from a JSON object; referenced files must exist.",
+    ),
+    _write_tool(
+        "import_markdown",
+        "Import Markdown as a new dossier; content is required and title falls back to the first H1.",
+        optional_data=True,
+        content=True,
+        content_required=True,
+    ),
 ]
 
 TOOLS: list[dict[str, Any]] = READ_TOOLS
@@ -228,6 +247,8 @@ def call_tool(
             return vault.validate()
         if name == "search_all":
             return vault.search_all(str(arguments.get("query", "")))
+        if name == "export_index":
+            return vault.load_index()
 
     if name not in write_names or not allow_write:
         raise VaultError(f"unknown tool: {name}")
@@ -286,6 +307,14 @@ def call_tool(
         )
     elif name == "delete_dossier":
         result = vault.delete_dossier(str(arguments.get("id", "")), expected)
+    elif name == "import_index":
+        result = vault.import_index(data, expected)
+    elif name == "import_markdown":
+        content = arguments.get("content")
+        if not isinstance(content, str):
+            raise VaultError("content must be a string")
+        metadata = data if data is not None else {}
+        result = vault.import_markdown(metadata, content, expected)
     else:  # pragma: no cover - guarded above
         raise VaultError(f"unknown tool: {name}")
 

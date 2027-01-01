@@ -9,9 +9,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .archive import export_vault_zip, import_vault_zip
 from .audit import append_audit
 from .storage import Vault, VaultError
 
@@ -31,11 +33,21 @@ WRITE_COMMANDS = {
     "create-dossier": "create_dossier",
     "update-dossier": "update_dossier",
     "delete-dossier": "delete_dossier",
+    "import-markdown": "import_markdown",
+    "import-index": "import_index",
+    "export-zip": "export_zip",
+    "import-zip": "import_zip",
 }
 
 
 def print_json(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def load_text(raw: str) -> str:
+    if raw == "-":
+        return sys.stdin.read()
+    return raw
 
 
 def load_payload(raw: str | None) -> dict[str, Any]:
@@ -58,6 +70,7 @@ def add_write_arguments(
     data: bool = False,
     data_required: bool = True,
     content: bool = False,
+    content_required: bool = False,
     content_default: str | None = None,
 ) -> None:
     if identifier:
@@ -71,8 +84,9 @@ def add_write_arguments(
     if content:
         parser.add_argument(
             "--content",
+            required=content_required,
             default=content_default,
-            help="Markdown content as a string",
+            help="Markdown content as a string; use '-' to read it from stdin",
         )
     parser.add_argument(
         "--expected-revision",
@@ -124,6 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("dossiers", help="list dossier metadata")
     document = subparsers.add_parser("document", help="show one dossier and its Markdown")
     document.add_argument("id")
+    subparsers.add_parser("export-index", help="print the raw vault index JSON")
     subparsers.add_parser("validate", help="validate the vault")
     subparsers.add_parser("mcp", help="run the MCP stdio server")
 
@@ -173,6 +188,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     delete_dossier = subparsers.add_parser("delete-dossier", help="delete a dossier and its file (write)")
     add_write_arguments(delete_dossier, identifier=True)
+
+    import_index = subparsers.add_parser(
+        "import-index", help="replace the index from a JSON object (write)"
+    )
+    add_write_arguments(import_index, data=True)
+
+    import_markdown = subparsers.add_parser(
+        "import-markdown", help="import Markdown as a new dossier (write)"
+    )
+    add_write_arguments(
+        import_markdown,
+        data=True,
+        data_required=False,
+        content=True,
+        content_required=True,
+    )
+
+    export_zip = subparsers.add_parser("export-zip", help="export the vault to a ZIP file (write)")
+    export_zip.add_argument("--output", required=True, help="output ZIP path outside the vault")
+    subparsers.add_parser("import-zip", help="create a new vault from a ZIP file (write)").add_argument(
+        "--input", required=True, help="input ZIP path"
+    )
     return parser
 
 
@@ -190,6 +227,8 @@ def _identity(result: dict[str, Any]) -> tuple[str, str]:
     deleted = result.get("deleted")
     if isinstance(deleted, dict):
         return str(deleted.get("type", "unknown")), str(deleted.get("id", ""))
+    if "counts" in result and "revision" in result:
+        return "index", "family-vault.json"
     return "unknown", ""
 
 
@@ -223,7 +262,7 @@ def dispatch_write(vault: Vault, command: str, args: argparse.Namespace) -> dict
     if command == "create-dossier":
         metadata = vault.create_dossier(
             load_payload(args.data),
-            args.content if args.content is not None else "",
+            load_text(args.content) if args.content is not None else "",
             args.expected_revision,
         )
         revision = vault.load_index()["revision"]
@@ -235,11 +274,18 @@ def dispatch_write(vault: Vault, command: str, args: argparse.Namespace) -> dict
         return vault.update_dossier(
             args.id,
             fields=data,
-            content=args.content,
+            content=load_text(args.content) if args.content is not None else None,
             expected_revision=args.expected_revision,
         )
     if command == "delete-dossier":
         return vault.delete_dossier(args.id, args.expected_revision)
+    if command == "import-index":
+        return vault.import_index(load_payload(args.data), args.expected_revision)
+    if command == "import-markdown":
+        metadata = load_payload(args.data) if args.data is not None else {}
+        return vault.import_markdown(
+            metadata, load_text(args.content), args.expected_revision
+        )
     raise VaultError(f"unknown write command: {command}")
 
 
@@ -269,12 +315,23 @@ def main(argv: list[str] | None = None) -> int:
     vault = Vault(args.vault)
     try:
         if args.command in WRITE_COMMANDS:
-            result = dispatch_write(vault, args.command, args)
+            if args.command == "export-zip":
+                result = export_vault_zip(vault, args.output)
+            elif args.command == "import-zip":
+                result = import_vault_zip(args.input, args.vault)
+            else:
+                result = dispatch_write(vault, args.command, args)
             if args.audit:
-                kind, object_id = _identity(result)
+                if args.command in ("export-zip", "import-zip"):
+                    kind = "vault"
+                    object_id = Path(str(args.output if args.command == "export-zip" else args.vault)).name
+                    audit_vault = vault if args.command == "export-zip" else Vault(args.vault)
+                else:
+                    kind, object_id = _identity(result)
+                    audit_vault = vault
                 try:
                     append_audit(
-                        vault,
+                        audit_vault,
                         client="cli",
                         operation=WRITE_COMMANDS[args.command],
                         object_type=kind,
@@ -306,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
             print_json(vault.list_dossiers())
         elif args.command == "document":
             print_json(vault.get_dossier(args.id))
+        elif args.command == "export-index":
+            print_json(vault.load_index())
         elif args.command == "validate":
             report = vault.validate()
             print_json(report)

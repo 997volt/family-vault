@@ -271,6 +271,88 @@ class CliTests(unittest.TestCase):
             self.assertIn("cannot be used together", json.loads(completed.stderr)["error"])
 
 
+    def test_import_markdown_and_zip_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            markdown = "# CLI imported dossier\n\nCLI body.\n"
+            imported = run_cli(
+                vault.root,
+                "--allow-write",
+                "import-markdown",
+                "--content",
+                markdown,
+            )
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            imported_result = json.loads(imported.stdout)
+            dossier_id = imported_result["dossier"]["id"]
+            self.assertEqual(imported_result["dossier"]["title"], "CLI imported dossier")
+            self.assertEqual(
+                vault.get_dossier(dossier_id)["content"], markdown
+            )
+
+            archive = root / "vault.zip"
+            exported = run_cli(
+                vault.root,
+                "--allow-write",
+                "export-zip",
+                "--output",
+                str(archive),
+            )
+            self.assertEqual(exported.returncode, 0, exported.stderr)
+            self.assertTrue(archive.is_file())
+            restored_root = root / "restored"
+            restored = run_cli(
+                restored_root,
+                "--allow-write",
+                "import-zip",
+                "--input",
+                str(archive),
+            )
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            self.assertEqual(json.loads(restored.stdout)["counts"]["dossiers"], 2)
+            restored_vault = Vault(restored_root)
+            self.assertTrue(restored_vault.validate()["ok"])
+            self.assertEqual(restored_vault.get_dossier(dossier_id)["content"], markdown)
+
+    def test_import_markdown_audit_has_no_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            markdown = "# Audited import\n\nSensitive synthetic body.\n"
+            completed = run_cli(
+                vault.root,
+                "--allow-write",
+                "--audit",
+                "import-markdown",
+                "--content",
+                markdown,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            text = (vault.root / "audit" / "agent-log.jsonl").read_text(encoding="utf-8")
+            self.assertIn("import_markdown", text)
+            self.assertNotIn("Sensitive synthetic body", text)
+
+
+    def test_export_import_index_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            exported = run_cli(vault.root, "export-index")
+            self.assertEqual(exported.returncode, 0, exported.stderr)
+            index = json.loads(exported.stdout)
+            index["meta"]["title"] = "Imported via CLI"
+            imported = run_cli(
+                vault.root,
+                "--allow-write",
+                "import-index",
+                "--data",
+                json.dumps(index),
+                "--expected-revision",
+                str(index["revision"]),
+            )
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            self.assertEqual(vault.load_index()["meta"]["title"], "Imported via CLI")
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,38 @@ def make_sample_vault(root: Path) -> Vault:
 
 
 class HighLevelWriteTests(unittest.TestCase):
+    def test_import_markdown_uses_h1_title_and_creates_new_dossier(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            content = "# Imported synthetic title\n\nImported body.\n"
+            result = vault.import_markdown({}, content)
+            dossier = result["dossier"]
+            self.assertEqual(dossier["title"], "Imported synthetic title")
+            self.assertEqual(dossier["kind"], "document")
+            self.assertEqual(dossier["file"], dossier_file(dossier["id"]))
+            self.assertEqual(
+                (vault.root / dossier["file"]).read_text(encoding="utf-8"), content
+            )
+            self.assertTrue(vault.validate()["ok"])
+
+    def test_import_markdown_without_title_or_heading_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            with self.assertRaises(VaultError):
+                vault.import_markdown({}, "No heading here.\n")
+
+    def test_import_markdown_does_not_overwrite_existing_dossier_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            before = vault.load_index()["dossiers"][0]
+            with self.assertRaises(VaultError):
+                vault.import_markdown(
+                    {"id": "d_example", "kind": "document", "title": "Collision"},
+                    "Collision body\n",
+                )
+            self.assertEqual(vault.load_index()["dossiers"][0]["title"], before["title"])
+            self.assertEqual(vault.get_dossier("d_example")["content"], SAMPLE_CONTENT)
+
     def test_create_update_person_and_revision(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = make_sample_vault(Path(tmp) / "vault")
@@ -82,6 +114,26 @@ class HighLevelWriteTests(unittest.TestCase):
             self.assertNotIn("parent", relationship)
             self.assertNotIn("child", relationship)
             self.assertTrue(vault.validate()["ok"])
+
+    def test_import_index_replaces_metadata_and_keeps_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            index = vault.load_index()
+            index["meta"]["title"] = "Imported synthetic title"
+            result = vault.import_index(index, expected_revision=index["revision"])
+            self.assertEqual(result["revision"], index["revision"] + 1)
+            self.assertEqual(vault.load_index()["meta"]["title"], "Imported synthetic title")
+            self.assertEqual(vault.get_dossier("d_example")["content"], SAMPLE_CONTENT)
+            self.assertTrue(vault.validate()["ok"])
+
+    def test_import_index_stale_revision_conflicts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            index = vault.load_index()
+            base = index["revision"]
+            vault.update_person("p_one", {"notes": "changed"})
+            with self.assertRaises(RevisionConflict):
+                vault.import_index(index, expected_revision=base)
 
     def test_create_and_delete_relationship_event_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

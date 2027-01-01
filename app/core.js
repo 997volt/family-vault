@@ -734,6 +734,41 @@
     return result;
   }
 
+  function searchAll(index, files, query) {
+    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const people = searchPeople(index, query);
+    const dossiers = searchDossiers(index, files, query);
+    const events = [...index.events].filter((event) => {
+      if (!tokens.length) return true;
+      const date = event.date || {};
+      const haystack = [
+        event.type,
+        event.title,
+        event.description,
+        event.place,
+        date.text,
+      ].join(" ").toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+    const sources = [...index.sources]
+      .sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "pl"))
+      .filter((source) => {
+        if (!tokens.length) return true;
+        const haystack = [
+          source.title,
+          source.author,
+          source.publication,
+          source.date,
+          source.url,
+          source.citation,
+          source.accessed,
+          source.notes,
+        ].join(" ").toLowerCase();
+        return tokens.every((token) => haystack.includes(token));
+      });
+    return { query, people, events, sources, dossiers };
+  }
+
   function safeUrl(url) {
     const value = String(url || "").trim();
     return /^(https?:\/\/|mailto:)/i.test(value) ? value : "";
@@ -1172,6 +1207,7 @@
     layoutTree,
     searchPeople,
     searchDossiers,
+    searchAll,
     safeUrl,
     renderMarkdown,
     sha256Hex,

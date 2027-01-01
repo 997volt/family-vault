@@ -313,6 +313,20 @@ test("search helpers find synthetic people and dossiers", async () => {
   assert.equal(dossiers[0].id, "d_example");
 });
 
+test("searchAll includes dossier content and other entity groups", async () => {
+  const fixture = await makeFixture();
+  const result = core.searchAll(
+    fixture.index,
+    new Map([["dossiers/d_example.md", CONTENT]]),
+    "synthetic"
+  );
+  assert.ok(result.people.length >= 1);
+  assert.ok(result.events.length >= 1);
+  assert.ok(result.sources.length >= 1);
+  assert.ok(result.dossiers.length >= 1);
+  assert.ok(result.dossiers[0].snippet.length > 0);
+});
+
 test("reads a deflated ZIP and extracts a vault", async () => {
   const fixture = await makeFixture();
   const zip = buildZip([

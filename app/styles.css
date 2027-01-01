@@ -1303,3 +1303,76 @@ button.small {
   font-size: 12px;
   font-weight: 700;
 }
+
+/* Phase 5 — full-text search */
+.search-panel .panel-head {
+  margin-bottom: 10px;
+}
+
+.search-box {
+  max-width: 880px;
+  margin-bottom: 14px;
+}
+
+.search-box input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+.search-results {
+  max-width: 900px;
+}
+
+.search-summary {
+  margin-bottom: 2px;
+}
+
+.search-group {
+  margin-top: 17px;
+}
+
+.search-group h3 {
+  margin: 0 0 7px;
+  font-size: 14px;
+}
+
+.search-list {
+  display: grid;
+  gap: 6px;
+}
+
+.search-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  background: #fff;
+}
+
+.search-item:hover {
+  background: #f4faf8;
+}
+
+.search-item-title {
+  font-weight: 700;
+}
+
+.search-item-meta {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.search-doc .search-item-meta {
+  white-space: normal;
+}

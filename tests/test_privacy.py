@@ -36,6 +36,8 @@ WRITE_TOOL_NAMES = {
     "create_dossier",
     "update_dossier",
     "delete_dossier",
+    "import_markdown",
+    "import_index",
 }
 
 

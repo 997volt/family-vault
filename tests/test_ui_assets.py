@@ -38,6 +38,8 @@ class UiAssetTests(unittest.TestCase):
             "re_status_field",
             "de_content",
             "de_preview",
+            "fullSearch",
+            "searchResults",
         }
         self.assertEqual(referenced - html_ids - dynamic, set())
 

@@ -158,6 +158,8 @@ class McpTests(unittest.TestCase):
             names = set(tools)
             self.assertIn("create_person", names)
             self.assertIn("delete_dossier", names)
+            self.assertIn("import_index", names)
+            self.assertIn("import_markdown", names)
             self.assertNotIn("data", tools["delete_dossier"]["inputSchema"].get("required", []))
             created = json.loads(by_id[2]["result"]["content"][0]["text"])
             self.assertFalse(by_id[2]["result"]["isError"])
@@ -272,6 +274,94 @@ class McpTests(unittest.TestCase):
             self.assertTrue(response["result"]["isError"])
             self.assertIn("unknown tool", response["result"]["content"][0]["text"])
             self.assertEqual(len(vault.list_people()), 2)
+
+
+    def test_mcp_import_markdown_uses_heading_title(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            message = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "import_markdown",
+                    "arguments": {
+                        "content": "# MCP imported dossier\n\nMCP body.\n",
+                    },
+                },
+            }
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                ],
+                input=json.dumps(message) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            response = json.loads(completed.stdout.strip())
+            self.assertFalse(response["result"]["isError"])
+            result = json.loads(response["result"]["content"][0]["text"])
+            self.assertEqual(result["dossier"]["title"], "MCP imported dossier")
+            self.assertEqual(result["dossier"]["kind"], "document")
+            self.assertEqual(
+                vault.get_dossier(result["dossier"]["id"])["content"],
+                "# MCP imported dossier\n\nMCP body.\n",
+            )
+
+
+    def test_mcp_export_import_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            index = vault.load_index()
+            index["meta"]["title"] = "MCP imported index"
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "export_index", "arguments": {}},
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "import_index",
+                        "arguments": {
+                            "data": index,
+                            "expectedRevision": index["revision"],
+                        },
+                    },
+                },
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            responses = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+            by_id = {response["id"]: response for response in responses}
+            exported = json.loads(by_id[1]["result"]["content"][0]["text"])
+            self.assertEqual(exported["schema"], "family-vault/2")
+            self.assertFalse(by_id[2]["result"]["isError"])
+            self.assertEqual(vault.load_index()["meta"]["title"], "MCP imported index")
 
 
 

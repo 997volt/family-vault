@@ -61,6 +61,7 @@
     rootId: null,
     zoom: 1,
     personSearch: "",
+    searchQuery: "",
     dirty: false,
   };
   let toastTimer = null;
@@ -88,6 +89,7 @@
     $("btnClose").addEventListener("click", closeVault);
     $("zipInput").addEventListener("change", openZipFile);
     $("folderInput").addEventListener("change", openFolderFiles);
+    $("mdInput").addEventListener("change", importMarkdownFile);
     $("btnDocBack").addEventListener("click", () => {
       state.selectedDossierId = null;
       render();
@@ -112,6 +114,7 @@
       tab.addEventListener("click", () => setTab(tab.dataset.tab));
     });
     $("workspace").addEventListener("click", handleWorkspaceClick);
+    $("workspace").addEventListener("input", handleWorkspaceInput);
     const dialog = $("editorDialog");
     dialog.addEventListener("close", () => {
       dialog.innerHTML = "";
@@ -360,6 +363,7 @@
     state.selectedDossierId = null;
     state.selectedSourceId = null;
     state.personSearch = "";
+    state.searchQuery = "";
     $("personSearch").value = "";
     state.rootId = Core.defaultRootId(index);
     state.selectedPersonId = state.rootId;
@@ -392,6 +396,7 @@
     state.rootId = null;
     state.zoom = 1;
     state.personSearch = "";
+    state.searchQuery = "";
     $("personSearch").value = "";
     $("startError").classList.add("hidden");
     $("startError").textContent = "";
@@ -472,6 +477,31 @@
     }
   }
 
+  function handleWorkspaceInput(event) {
+    if (!state.vault || !event.target || event.target.id !== "fullSearch") return;
+    state.searchQuery = event.target.value;
+    const results = $("searchResults");
+    if (results) results.innerHTML = renderSearchResults(state.searchQuery);
+  }
+
+  function markdownTitle(text) {
+    const match = /^\s{0,3}#\s+(.+?)\s*#*\s*$/m.exec(text);
+    return match ? match[1].trim() : "";
+  }
+
+  async function importMarkdownFile(event) {
+    const file = (event.target.files || [])[0];
+    event.target.value = "";
+    if (!file || !state.vault) return;
+    try {
+      const content = await file.text();
+      const title = markdownTitle(content) || file.name.replace(/\.md$/i, "") || "Imported document";
+      openDossierEditor(null, { title, content, kind: "document" });
+    } catch (error) {
+      toast("Nie udało się odczytać pliku Markdown: " + error.message);
+    }
+  }
+
   function handleAction(action, dataset) {
     switch (action) {
       case "new-person":
@@ -503,6 +533,9 @@
         break;
       case "new-dossier":
         openDossierEditor(null);
+        break;
+      case "import-markdown":
+        $("mdInput").click();
         break;
       case "edit-dossier":
         if (dataset.dossierId) openDossierEditor(dataset.dossierId);
@@ -985,12 +1018,12 @@
     });
   }
 
-  function openDossierEditor(dossierId) {
+  function openDossierEditor(dossierId, prefill = null) {
     const existing = dossierId ? state.vault.maps.dossiers.get(dossierId) : null;
     if (dossierId && !existing) return;
     const dossier = existing || {
-      title: "",
-      kind: "biography",
+      title: prefill && prefill.title ? prefill.title : "",
+      kind: prefill && prefill.kind ? prefill.kind : "biography",
       subjectIds: [],
       sources: [],
       tags: [],
@@ -998,7 +1031,9 @@
       privacy: "private",
     };
     const existingEntry = existing ? state.vault.files.get(existing.file) : null;
-    const content = existingEntry ? existingEntry.text : "";
+    const content = existingEntry
+      ? existingEntry.text
+      : (prefill && typeof prefill.content === "string" ? prefill.content : "");
     const body = `
       <div class="form-grid">
         <div class="field full"><span>Tytuł</span><input id="de_title" value="${esc(dossier.title || "")}"></div>
@@ -1013,7 +1048,7 @@
         <div class="field"><span>Treść Markdown</span><textarea id="de_content" class="code" spellcheck="false">${esc(content)}</textarea></div>
         <div class="doc-editor-preview"><h3>Podgląd</h3><div id="de_preview" class="markdown"></div></div>
       </div>`;
-    openEditor(formShell(existing ? "Edytuj dokument" : "Nowy dokument", body, "Zapisz dokument", true), true);
+    openEditor(formShell(existing ? "Edytuj dokument" : (prefill ? "Importuj dokument" : "Nowy dokument"), body, "Zapisz dokument", true), true);
     const updatePreview = () => {
       $("de_preview").innerHTML = Core.renderMarkdown($("de_content").value);
     };
@@ -1387,6 +1422,8 @@
       $("mainView").innerHTML = renderDocumentsView();
     } else if (state.tab === "sources") {
       $("mainView").innerHTML = renderSourcesView();
+    } else if (state.tab === "search") {
+      $("mainView").innerHTML = renderSearchView();
     } else {
       $("mainView").innerHTML = renderValidationView();
     }
@@ -1463,7 +1500,10 @@
     const dossiers = [...maps.dossiers.values()].sort((a, b) =>
       String(a.title || "").localeCompare(String(b.title || ""), "pl")
     );
-    const newDossierButton = '<button type="button" class="small primary" data-action="new-dossier">+ Nowy dokument</button>';
+    const newDossierButton = `<span class="toolbar-actions">
+      <button type="button" class="small" data-action="import-markdown">Importuj .md</button>
+      <button type="button" class="small primary" data-action="new-dossier">+ Nowy dokument</button>
+    </span>`;
     if (!state.selectedDossierId) {
       if (!dossiers.length) {
         return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2>${newDossierButton}</div><div class="empty"><strong>Brak dokumentów</strong>Vault nie zawiera jeszcze dokumentów Markdown.</div></div>`;
@@ -1517,6 +1557,67 @@
         <span class="source-meta">${esc([source.author, source.date].filter(Boolean).join(" · ") || "brak autora i daty")}</span>
       </button>`).join("");
     return `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} źródeł</span>${newSourceButton}</div><div class="source-list">${items}</div></div>`;
+  }
+
+  function renderSearchResults(query) {
+    const result = Core.searchAll(state.vault.index, fileTexts(), query);
+    const maps = state.vault.maps;
+    const sections = [];
+    if (result.people.length) {
+      sections.push(`<section class="search-group">
+        <h3>Osoby <span class="muted">${result.people.length}</span></h3>
+        <div class="search-list">${result.people.map((person) => `
+          <button type="button" class="search-item" data-person-id="${esc(person.id)}">
+            <span class="search-item-title">${esc(person.displayName || "NN")}</span>
+            <span class="search-item-meta">${esc(Core.lifeDates(person))}</span>
+          </button>`).join("")}</div>
+      </section>`);
+    }
+    if (result.events.length) {
+      sections.push(`<section class="search-group">
+        <h3>Wydarzenia <span class="muted">${result.events.length}</span></h3>
+        <div class="search-list">${result.events.map((event) => {
+          const person = maps.people.get(event.personId);
+          return `<button type="button" class="search-item" data-person-id="${esc(event.personId)}">
+            <span class="search-item-title">${esc(event.title || EVENT_PL[event.type] || event.type)}</span>
+            <span class="search-item-meta">${esc([Core.formatEventDate(event.date), person ? (person.displayName || "NN") : ""].filter(Boolean).join(" · "))}</span>
+          </button>`;
+        }).join("")}</div>
+      </section>`);
+    }
+    if (result.sources.length) {
+      sections.push(`<section class="search-group">
+        <h3>Źródła <span class="muted">${result.sources.length}</span></h3>
+        <div class="search-list">${result.sources.map((source) => `
+          <button type="button" class="search-item" data-source-id="${esc(source.id)}">
+            <span class="search-item-title">${esc(source.title || "(bez tytułu)")}</span>
+            <span class="search-item-meta">${esc([source.author, source.date].filter(Boolean).join(" · ") || "brak autora i daty")}</span>
+          </button>`).join("")}</div>
+      </section>`);
+    }
+    if (result.dossiers.length) {
+      sections.push(`<section class="search-group">
+        <h3>Dokumenty <span class="muted">${result.dossiers.length}</span></h3>
+        <div class="search-list">${result.dossiers.map((dossier) => `
+          <button type="button" class="search-item search-doc" data-dossier-id="${esc(dossier.id)}">
+            <span class="search-item-title">${esc(dossier.title || "(bez tytułu)")}</span>
+            <span class="search-item-meta">${esc(KIND_PL[dossier.kind] || dossier.kind)}${dossier.snippet ? " · " + esc(dossier.snippet) : ""}</span>
+          </button>`).join("")}</div>
+      </section>`);
+    }
+    const total = result.people.length + result.events.length + result.sources.length + result.dossiers.length;
+    if (!total) {
+      return `<div class="empty"><strong>Brak wyników</strong>Nie znaleziono dopasowań w osobach, wydarzeniach, źródłach ani treści dokumentów.</div>`;
+    }
+    return `<div class="search-summary muted">Znaleziono ${total} wyników.</div>${sections.join("")}`;
+  }
+
+  function renderSearchView() {
+    return `<div class="panel search-panel">
+      <div class="panel-head"><h2>Szukaj</h2><span class="muted">osoby · wydarzenia · źródła · dokumenty</span></div>
+      <div class="search-box"><input id="fullSearch" type="search" placeholder="Szukaj w całym vaultcie, w tym w treści dokumentów..." value="${esc(state.searchQuery)}" aria-label="Szukaj w vaultcie"></div>
+      <div id="searchResults" class="search-results">${renderSearchResults(state.searchQuery)}</div>
+    </div>`;
   }
 
   function renderValidationView() {

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from contextlib import contextmanager
@@ -810,6 +811,33 @@ class Vault:
             "deleted": {"type": kind, "id": item_id},
         }
 
+    def import_index(
+        self,
+        index: Any,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Replace the index with a validated version-2 index object.
+
+        Dossier files are not changed. Missing referenced files are errors;
+        stale hashes/orphan files are reported as warnings by validation.
+        """
+        if not isinstance(index, dict):
+            raise VaultError("imported index must be an object")
+        _, base = self._load_for_write(expected_revision)
+        saved = self.save_index(index, expected_revision=base)
+        report = validate_index(saved, self.root)
+        return {
+            "revision": saved["revision"],
+            "counts": {
+                "people": len(saved["people"]),
+                "relationships": len(saved["relationships"]),
+                "events": len(saved["events"]),
+                "sources": len(saved["sources"]),
+                "dossiers": len(saved["dossiers"]),
+            },
+            "warnings": report["warnings"],
+        }
+
     def create_person(
         self, data: Any, expected_revision: int | None = None
     ) -> dict[str, Any]:
@@ -957,6 +985,47 @@ class Vault:
             "revision": saved["revision"],
             "deleted": {"type": "source", "id": source_id},
         }
+
+    @staticmethod
+    def _markdown_title(content: str) -> str:
+        """Return the first Markdown level-one heading, if present."""
+        for line in content.splitlines():
+            match = re.match(r"^\s{0,3}#\s+(.+?)\s*#*\s*$", line)
+            if match:
+                return match.group(1).strip()
+        return ""
+
+    def import_markdown(
+        self,
+        data: Any,
+        content: str,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Create a new dossier from Markdown content without overwriting.
+
+        An explicit id that already exists is rejected by ``create_dossier``;
+        omitting it generates a new id. The first Markdown H1 is used as title
+        only when no title was supplied in ``data``.
+        """
+        if not isinstance(content, str):
+            raise VaultError("imported Markdown content must be a string")
+        if data is None:
+            metadata: dict[str, Any] = {}
+        elif isinstance(data, dict):
+            metadata = dict(data)
+        else:
+            raise VaultError("import metadata must be an object")
+        if not str(metadata.get("title") or "").strip():
+            title = self._markdown_title(content)
+            if title:
+                metadata["title"] = title
+        if not str(metadata.get("title") or "").strip():
+            raise VaultError(
+                "imported Markdown requires a title or a level-one Markdown heading"
+            )
+        metadata.setdefault("kind", "document")
+        dossier = self.create_dossier(metadata, content, expected_revision)
+        return {"revision": self.load_index()["revision"], "dossier": dossier}
 
     def update_dossier(
         self,
