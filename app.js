@@ -72,11 +72,15 @@
     undoStack: [],
     redoStack: [],
     restoringHistory: false,
+    peopleLimit: 200,
+    documentLimit: 200,
+    searchLimit: 100,
     dirty: false,
   };
   let toastTimer = null;
   let searchTimer = null;
   let saving = false;
+  let editorReturnFocus = null;
 
   init();
 
@@ -165,8 +169,30 @@
     $("workspace").addEventListener("click", handleWorkspaceClick);
     $("workspace").addEventListener("input", handleWorkspaceInput);
     const dialog = $("editorDialog");
+    document.querySelectorAll(".tab").forEach((tab) => tab.setAttribute("aria-controls", "mainView"));
     dialog.addEventListener("close", () => {
       dialog.innerHTML = "";
+      if (editorReturnFocus && document.contains(editorReturnFocus)) editorReturnFocus.focus();
+      editorReturnFocus = null;
+    });
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(dialog.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter((element) => !element.hidden);
+      if (!focusable.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     });
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) closeEditor();
@@ -442,7 +468,9 @@
       baseFiles: new Map([...files].map(([path, entry]) => [path, entry.text])),
       baseHashes: new Map(hashes),
       deletedFiles: new Set(),
+      searchIndex: null,
     };
+    refreshSearchIndex();
     revokeMediaUrls();
     state.tab = "tree";
     state.selectedDossierId = null;
@@ -453,6 +481,9 @@
     state.rootId = Core.defaultRootId(index);
     state.selectedPersonId = state.rootId;
     state.zoom = 1;
+    state.peopleLimit = 200;
+    state.documentLimit = 200;
+    state.searchLimit = 100;
     state.dirty = false;
     resetHistory();
     clearStartError();
@@ -905,64 +936,418 @@
       </div>
       <button type="button" class="small" data-action="restore-history" data-history-path="${esc(entry.path)}">Przywróć</button>
     </article>`).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Historia</h2><span class="muted">${entries.length} kopii</span></div>
-      <p class="field-note">Przywrócenie działa na pamięci sesji; zapiszesz je przyciskiem Zapisz. Indeks przywraca metadane, a treści plików pozostają bez zmian. Bieżąca wersja trafi do kopii przy następnym zapisie.</p>
+    return `<div class="panel"><div class="panel-head"><h2>Historia</h2><span class="muted">${entries.length} kopii</span>
+      <button type="button" class="small" data-action="download-backup-package">Pobierz paczkę kopii</button></div>
+      <p class="field-note">Przywrócenie pokazuje podgląd zmian i działa na pamięci sesji; zapiszesz je przyciskiem Zapisz. Indeks dopasowuje też wersje dokumentów i mediów z kopii, jeśli są dostępne. Bieżąca wersja trafi do kopii przy następnym zapisie.</p>
       <div class="history-list">${rows}</div></div>`;
+  }
+
+  async function readHistoryEntryBytes(entry) {
+    const file = await entry.handle.getFile();
+    return new Uint8Array(await file.arrayBuffer());
+  }
+
+  function historyLineSummary(currentText, backupText) {
+    if (currentText === backupText) return "Treść dokumentu jest identyczna.";
+    const currentLines = currentText.split(/\r?\n/);
+    const backupLines = backupText.split(/\r?\n/);
+    let prefix = 0;
+    while (prefix < currentLines.length && prefix < backupLines.length && currentLines[prefix] === backupLines[prefix]) prefix += 1;
+    let suffix = 0;
+    while (
+      suffix < currentLines.length - prefix &&
+      suffix < backupLines.length - prefix &&
+      currentLines[currentLines.length - 1 - suffix] === backupLines[backupLines.length - 1 - suffix]
+    ) suffix += 1;
+    const currentChanged = currentLines.length - prefix - suffix;
+    const backupChanged = backupLines.length - prefix - suffix;
+    return `Linie: obecnie ${currentLines.length}, w kopii ${backupLines.length}; pierwsza różnica w linii ${prefix + 1}. Segment różniący się: obecnie ${currentChanged}, w kopii ${backupChanged} linii.`;
+  }
+
+  function historyIndexDiff(currentIndex, backupIndex) {
+    const collections = [
+      ["people", "osoby"],
+      ["relationships", "relacje"],
+      ["events", "wydarzenia"],
+      ["sources", "źródła"],
+      ["dossiers", "dokumenty"],
+      ["media", "media"],
+      ["research", "badania"],
+    ];
+    const parts = [];
+    for (const [key, label] of collections) {
+      const current = new Map((currentIndex[key] || []).map((item) => [item.id, item]));
+      const backup = new Map((backupIndex[key] || []).map((item) => [item.id, item]));
+      const added = [...backup.keys()].filter((id) => !current.has(id));
+      const removed = [...current.keys()].filter((id) => !backup.has(id));
+      const changed = [...backup.keys()].filter((id) => current.has(id) && JSON.stringify(current.get(id)) !== JSON.stringify(backup.get(id)));
+      if (added.length || removed.length || changed.length) {
+        const pieces = [];
+        if (added.length) pieces.push(`dodane: ${added.length}`);
+        if (removed.length) pieces.push(`usunięte: ${removed.length}`);
+        if (changed.length) pieces.push(`zmienione: ${changed.length}`);
+        parts.push(`<li>${esc(label)} — ${esc(pieces.join(", "))}${changed.length ? ` (${esc(changed.slice(0, 8).join(", "))}${changed.length > 8 ? "…" : ""})` : ""}</li>`);
+      }
+    }
+    if (currentIndex.meta.title !== backupIndex.meta.title || currentIndex.meta.description !== backupIndex.meta.description) {
+      parts.push("<li>metadane vaulta (tytuł/opis)</li>");
+    }
+    return parts.length ? `<ul>${parts.join("")}</ul>` : "<p>Indeks jest identyczny z bieżącym.</p>";
+  }
+
+  async function planIndexHistoryRestore(backupIndex) {
+    const current = state.vault;
+    const backupByKey = new Map();
+    for (const entry of state.vault.backups || []) {
+      if (entry.kind !== "dossiers" && entry.kind !== "media") continue;
+      const id = entry.name.split(".")[0];
+      const key = `${entry.kind}:${id}`;
+      try {
+        const bytes = await readHistoryEntryBytes(entry);
+        const hash = await Core.sha256Hex(bytes);
+        if (!backupByKey.has(key)) backupByKey.set(key, []);
+        backupByKey.get(key).push({ entry, bytes, hash });
+      } catch (error) {
+        console.warn("Nie udało się odczytać kopii pliku", entry.path, error);
+      }
+    }
+    const files = new Map([...current.files].map(([path, entry]) => [path, {
+      text: entry.text,
+      bytes: new Uint8Array(entry.bytes),
+    }]));
+    const hashes = new Map(current.hashes);
+    const restoredFiles = [];
+    const missingFiles = [];
+    for (const dossier of backupIndex.dossiers || []) {
+      const currentHash = hashes.get(dossier.file);
+      if (currentHash === dossier.contentHash) continue;
+      const candidates = (backupByKey.get(`dossiers:${dossier.id}`) || []).filter((candidate) => candidate.hash === dossier.contentHash);
+      if (candidates.length) {
+        const candidate = candidates[0];
+        files.set(dossier.file, { text: Core.decodeUtf8(candidate.bytes), bytes: candidate.bytes });
+        hashes.set(dossier.file, candidate.hash);
+        restoredFiles.push({ path: dossier.file, source: candidate.entry.path });
+      } else {
+        missingFiles.push({ path: dossier.file, reason: "brak kopii o zgodnym hashu; bieżąca treść zostanie zachowana" });
+      }
+    }
+    for (const media of backupIndex.media || []) {
+      const currentHash = hashes.get(media.file);
+      if (currentHash === media.contentHash) continue;
+      const candidates = (backupByKey.get(`media:${media.id}`) || []).filter((candidate) => candidate.hash === media.contentHash);
+      if (candidates.length) {
+        const candidate = candidates[0];
+        files.set(media.file, { text: "", bytes: candidate.bytes });
+        hashes.set(media.file, candidate.hash);
+        restoredFiles.push({ path: media.file, source: candidate.entry.path });
+      } else {
+        missingFiles.push({ path: media.file, reason: "brak kopii o zgodnym hashu; bieżący plik zostanie zachowany" });
+      }
+    }
+    const restored = Core.normalizeIndex(backupIndex);
+    restored.revision = current.index.revision;
+    const texts = new Map([...files].map(([path, entry]) => [path, entry.text]));
+    const report = Core.validateIndex(restored, texts, hashes);
+    if (!report.ok) {
+      throw new Error("kopia indeksu nie przechodzi walidacji z dostępnymi plikami: " + (report.errors[0] || "błąd"));
+    }
+    return { index: restored, files, hashes, restoredFiles, missingFiles };
   }
 
   async function restoreHistory(path) {
     if (!state.vault) return;
     const entry = (state.vault.backups || []).find((item) => item.path === path);
     if (!entry) return;
-    if (!window.confirm(`Przywrócić kopię ${entry.path}?`)) return;
     try {
-      const file = await entry.handle.getFile();
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const bytes = await readHistoryEntryBytes(entry);
+      let body = "";
+      let apply = null;
       if (entry.kind === "index") {
-        const restored = Core.normalizeIndex(JSON.parse(Core.decodeUtf8(bytes)));
-        restored.revision = state.vault.index.revision;
-        const report = Core.validateIndex(restored, fileTexts(), state.vault.hashes);
-        if (!report.ok) {
-          throw new Error("kopia indeksu nie pasuje do obecnych plików: " + (report.errors[0] || "błąd"));
-        }
-        state.vault.index = restored;
-        state.vault.maps = buildMaps(restored);
-        ensureSelectionValid();
-        afterEdit();
-        toast("Przywrócono metadane indeksu z kopii.");
-        return;
-      }
-      if (entry.kind === "dossiers") {
+        const backupIndex = Core.normalizeIndex(JSON.parse(Core.decodeUtf8(bytes)));
+        backupIndex.revision = state.vault.index.revision;
+        const plan = await planIndexHistoryRestore(backupIndex);
+        const fileRows = [
+          ...plan.restoredFiles.map((item) => `<li>z kopii: <code>${esc(item.source)}</code> → <code>${esc(item.path)}</code></li>`),
+          ...plan.missingFiles.map((item) => `<li>zachowuję bieżący: <code>${esc(item.path)}</code> (${esc(item.reason)})</li>`),
+        ];
+        body = `<p>Indeks zostanie przywrócony razem z dopasowanymi wersjami plików.</p>
+          <h3>Zmiany indeksu</h3>${historyIndexDiff(state.vault.index, backupIndex)}
+          <h3>Pliki</h3>${fileRows.length ? `<ul>${fileRows.join("")}</ul>` : "<p>Wszystkie pliki odpowiadają kopii indeksu.</p>"}`;
+        apply = () => {
+          revokeMediaUrls();
+          state.vault.index = plan.index;
+          state.vault.files = plan.files;
+          state.vault.hashes = plan.hashes;
+          state.vault.maps = buildMaps(plan.index);
+          ensureSelectionValid();
+          afterEdit();
+          toast("Przywrócono indeks i dopasowane pliki z kopii.");
+        };
+      } else if (entry.kind === "dossiers") {
         const dossierId = entry.name.split(".")[0];
         const dossier = (state.vault.index.dossiers || []).find((item) => item.id === dossierId);
         if (!dossier) throw new Error("nie znaleziono dokumentu dla tej kopii");
         const text = Core.decodeUtf8(bytes);
+        const currentEntry = state.vault.files.get(dossier.file);
+        const currentText = currentEntry ? currentEntry.text : "";
         const hash = await Core.sha256Hex(bytes);
-        state.vault.files.set(dossier.file, { text, bytes });
-        state.vault.hashes.set(dossier.file, hash);
-        dossier.contentHash = hash;
-        dossier.sizeBytes = bytes.length;
-        dossier.updatedAt = new Date().toISOString();
-        afterEdit();
-        toast("Przywrócono treść dokumentu z kopii.");
-        return;
-      }
-      if (entry.kind === "media") {
+        body = `<p>Dokument <strong>${esc(dossier.title || dossier.id)}</strong>.</p>
+          <p>${esc(historyLineSummary(currentText, text))}</p>
+          <p class="field-note">Po przywróceniu bieżąca treść zostanie zapisana jako backup przy następnym zapisie.</p>`;
+        apply = () => {
+          state.vault.files.set(dossier.file, { text, bytes });
+          state.vault.hashes.set(dossier.file, hash);
+          dossier.contentHash = hash;
+          dossier.sizeBytes = bytes.length;
+          dossier.updatedAt = new Date().toISOString();
+          afterEdit();
+          toast("Przywrócono treść dokumentu z kopii.");
+        };
+      } else if (entry.kind === "media") {
         const mediaId = entry.name.split(".")[0];
         const media = (state.vault.index.media || []).find((item) => item.id === mediaId);
         if (!media) throw new Error("nie znaleziono media dla tej kopii");
+        const currentEntry = state.vault.files.get(media.file);
+        const currentSize = currentEntry ? currentEntry.bytes.length : 0;
         const hash = await Core.sha256Hex(bytes);
-        state.vault.files.set(media.file, { text: "", bytes });
-        state.vault.hashes.set(media.file, hash);
-        media.contentHash = hash;
-        media.sizeBytes = bytes.length;
-        media.updatedAt = new Date().toISOString();
-        afterEdit();
-        toast("Przywrócono plik media z kopii.");
+        body = `<p>Plik media <strong>${esc(media.title || media.id)}</strong>.</p>
+          <p>Rozmiar: obecnie ${formatBytes(currentSize)}, w kopii ${formatBytes(bytes.length)}. Po przywróceniu plik wróci do pamięci sesji.</p>`;
+        apply = () => {
+          state.vault.files.set(media.file, { text: "", bytes });
+          state.vault.hashes.set(media.file, hash);
+          media.contentHash = hash;
+          media.sizeBytes = bytes.length;
+          media.updatedAt = new Date().toISOString();
+          afterEdit();
+          toast("Przywrócono plik media z kopii.");
+        };
       }
+      if (!apply) return;
+      openEditor(formShell("Podgląd przywrócenia", body, "Przywróć"));
+      $("dialogSave").addEventListener("click", () => {
+        closeEditor();
+        apply();
+      });
     } catch (error) {
-      window.alert("Nie udało się przywrócić kopii: " + error.message);
+      window.alert("Nie udało się przygotować przywrócenia kopii: " + error.message);
     }
+  }
+
+  async function downloadBackupPackage() {
+    if (!state.vault) return;
+    const entries = state.vault.backups || [];
+    if (!entries.length) {
+      toast("Brak kopii do spakowania.");
+      return;
+    }
+    try {
+      const archiveEntries = new Map();
+      for (const entry of entries) {
+        archiveEntries.set(entry.path, await readHistoryEntryBytes(entry));
+      }
+      const archive = Core.writeZip(archiveEntries);
+      downloadBytes(archive, "family-vault-backups.zip");
+      toast(`Pobrano paczkę ${entries.length} kopii.`);
+    } catch (error) {
+      window.alert("Nie udało się pobrać paczki kopii: " + error.message);
+    }
+  }
+
+  function renderDataView() {
+    return `<div class="panel"><div class="panel-head"><h2>Dane</h2><span class="muted">CSV / GEDCOM</span></div>
+      <div class="data-grid">
+        <article class="data-card">
+          <h3>Import struktur</h3>
+          <p>Zaimportuj osoby, relacje lub źródła z CSV albo podstawowe osoby i relacje z GEDCOM. Błędne wiersze zostaną opisane w raporcie, a poprawne trafią do jednej zmiany.</p>
+          <button type="button" class="primary" data-action="import-structured">Wybierz plik CSV/GEDCOM</button>
+        </article>
+        <article class="data-card">
+          <h3>Eksport struktur</h3>
+          <p>Pobierz bieżące dane z pamięci sesji: osoby, relacje i źródła jako CSV albo podstawowy GEDCOM z osobami i rodzinami.</p>
+          <div class="inline-actions">
+            <button type="button" class="small" data-action="export-structured" data-kind="people">CSV osób</button>
+            <button type="button" class="small" data-action="export-structured" data-kind="relationships">CSV relacji</button>
+            <button type="button" class="small" data-action="export-structured" data-kind="sources">CSV źródeł</button>
+            <button type="button" class="small" data-action="export-gedcom">GEDCOM</button>
+          </div>
+        </article>
+      </div>
+    </div>`;
+  }
+
+  function openStructuredImportDialog() {
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><span>Format danych</span>
+          <select id="st_kind">
+            <option value="people">CSV — osoby</option>
+            <option value="relationships">CSV — relacje</option>
+            <option value="sources">CSV — źródła</option>
+            <option value="gedcom">GEDCOM — osoby i rodziny</option>
+          </select>
+        </div>
+        <div class="field full"><span>Plik</span>
+          <input id="st_file" type="file" accept=".csv,.tsv,.txt,.ged,.gedcom,text/csv,text/plain">
+        </div>
+      </div>
+      <p class="field-note">CSV: nagłówek w pierwszym wierszu, separatory przecinek/średnik/tab. GEDCOM: podstawowe INDI/FAM (HUSB/WIFE/CHIL).</p>`;
+    openEditor(formShell("Import struktur", body, "Importuj"));
+    $("dialogSave").addEventListener("click", async () => {
+      const kind = textValue("st_kind");
+      const input = $("st_file");
+      const file = input && input.files ? input.files[0] : null;
+      if (!file) {
+        window.alert("Wybierz plik do importu.");
+        return;
+      }
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const text = Core.decodeUtf8(bytes);
+        closeEditor();
+        importStructured(kind, text);
+      } catch (error) {
+        window.alert("Nie udało się odczytać pliku: " + error.message);
+      }
+    });
+  }
+
+  function exportStructured(kind) {
+    try {
+      const text = Core.exportCsv(state.vault.index, kind);
+      const filename = `family-vault-${kind}.csv`;
+      downloadText(text, filename, "text/csv;charset=utf-8");
+      toast(`Pobrano ${filename}.`);
+    } catch (error) {
+      window.alert("Nie udało się wyeksportować CSV: " + error.message);
+    }
+  }
+
+  function exportGedcomDownload() {
+    try {
+      const text = Core.exportGedcom(state.vault.index);
+      downloadText(text, "family-vault.ged", "application/x-gedcom;charset=utf-8");
+      toast("Pobrano family-vault.ged.");
+    } catch (error) {
+      window.alert("Nie udało się wyeksportować GEDCOM: " + error.message);
+    }
+  }
+
+  function importStructured(kind, text) {
+    try {
+      let report;
+      if (kind === "gedcom") {
+        report = importGedcomIntoState(text);
+      } else {
+        report = importCsvIntoState(kind, text);
+      }
+      if (report.imported > 0) afterEdit();
+      const details = [];
+      if (report.errors && report.errors.length) {
+        details.push(`<p>Pominięte wiersze (${report.errors.length}):</p><ul>${report.errors.slice(0, 50).map((error) => `<li>${esc(error)}</li>`).join("")}</ul>`);
+      }
+      if (report.skipped && report.skipped.length) {
+        details.push(`<p>Pominięte rodziny GEDCOM: ${esc(report.skipped.join(", "))}</p>`);
+      }
+      showReportDialog("Raport importu", `<p>Zaimportowano: <strong>${report.imported}</strong>${report.summary ? ` — ${esc(report.summary)}` : ""}.</p>${details.join("")}`);
+    } catch (error) {
+      window.alert("Import nie powiódł się: " + error.message);
+    }
+  }
+
+  function importCsvIntoState(kind, text) {
+    const key = kind === "people" ? "people" : kind === "relationships" ? "relationships" : kind === "sources" ? "sources" : "";
+    if (!key) throw new Error("nieznany typ CSV");
+    const prefix = { people: "p", relationships: "r", sources: "s" }[key];
+    const parsed = Core.parseCsv(text);
+    const index = state.vault.index;
+    const errors = [];
+    const importedIds = [];
+    for (const row of parsed.rows) {
+      let record;
+      try {
+        record = Core.csvRecord(kind, row);
+      } catch (error) {
+        errors.push(`linia ${row._line}: ${error.message}`);
+        continue;
+      }
+      if (!record.id) record.id = uniqueId(prefix);
+      index[key].push(record);
+      const validation = Core.validateIndex(index, fileTexts(), state.vault.hashes);
+      if (!validation.ok) {
+        index[key].pop();
+        errors.push(`linia ${row._line}: ${validation.errors[0] || "błąd walidacji"}`);
+        continue;
+      }
+      importedIds.push(record.id);
+    }
+    return { imported: importedIds.length, errors, ids: importedIds };
+  }
+
+  function importGedcomIntoState(text) {
+    const parsed = Core.parseGedcom(text);
+    const index = state.vault.index;
+    const beforePeople = index.people.length;
+    const beforeRelationships = index.relationships.length;
+    const xrefToId = new Map();
+    const skipped = [];
+    try {
+      for (const person of parsed.people) {
+        const id = uniqueId("p");
+        xrefToId.set(person.xref, id);
+        const names = person.names || [];
+        const displayName = names.length
+          ? names[0].replace(/\//g, " ").replace(/\s+/g, " ").trim() || "NN"
+          : "NN";
+        index.people.push(Core.normalizePerson({
+          id,
+          displayName,
+          altNames: names.slice(1),
+          sex: person.sex,
+          birth: person.birth,
+          death: person.death,
+          burial: person.burial,
+          notes: (person.notes || []).join("\n"),
+        }));
+      }
+      for (const family of parsed.families) {
+        const husband = family.husb && family.husb.length ? xrefToId.get(family.husb[0]) : null;
+        const wife = family.wife && family.wife.length ? xrefToId.get(family.wife[0]) : null;
+        if (husband && wife) {
+          index.relationships.push(Core.normalizeRelationship({
+            id: uniqueId("r"),
+            type: "spouse",
+            personA: husband,
+            personB: wife,
+          }));
+        }
+        const children = [];
+        for (const childXref of family.chil || []) {
+          if (xrefToId.has(childXref)) children.push(xrefToId.get(childXref));
+          else if (!skipped.includes(family.xref)) skipped.push(family.xref);
+        }
+        for (const parent of [husband, wife].filter(Boolean)) {
+          for (const child of children) {
+            index.relationships.push(Core.normalizeRelationship({
+              id: uniqueId("r"),
+              type: "parent-child",
+              parent,
+              child,
+            }));
+          }
+        }
+      }
+      const validation = Core.validateIndex(index, fileTexts(), state.vault.hashes);
+      if (!validation.ok) throw new Error(validation.errors[0] || "błąd walidacji");
+    } catch (error) {
+      index.people.length = beforePeople;
+      index.relationships.length = beforeRelationships;
+      throw error;
+    }
+    return {
+      imported: parsed.people.length + (index.relationships.length - beforeRelationships),
+      skipped,
+      summary: `${parsed.people.length} osób, ${index.relationships.length - beforeRelationships} relacji`,
+    };
   }
 
   function renderMediaSection(dossierId) {
@@ -1070,6 +1455,30 @@
       case "restore-history":
         if (dataset.historyPath) restoreHistory(dataset.historyPath);
         break;
+      case "download-backup-package":
+        downloadBackupPackage();
+        break;
+      case "import-structured":
+        openStructuredImportDialog();
+        break;
+      case "export-structured":
+        if (dataset.kind) exportStructured(dataset.kind);
+        break;
+      case "export-gedcom":
+        exportGedcomDownload();
+        break;
+      case "show-more-people":
+        state.peopleLimit += 200;
+        renderSidebar();
+        break;
+      case "show-more-documents":
+        state.documentLimit += 200;
+        render();
+        break;
+      case "show-more-search":
+        state.searchLimit += 100;
+        $("searchResults").innerHTML = renderSearchResults(state.searchQuery);
+        break;
       case "new-source":
         openSourceEditor(null);
         break;
@@ -1092,10 +1501,15 @@
     state.vault.report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
   }
 
+  function refreshSearchIndex() {
+    state.vault.searchIndex = Core.buildSearchIndex(state.vault.index, fileTexts());
+  }
+
   function afterEdit() {
     if (!state.vault) return;
     state.vault.maps = buildMaps(state.vault.index);
     refreshReport();
+    refreshSearchIndex();
     pushHistorySnapshot();
     state.dirty = true;
     render();
@@ -1190,6 +1604,7 @@
     state.vault.deletedFiles = new Set(snapshot.deletedFiles);
     state.vault.maps = buildMaps(state.vault.index);
     refreshReport();
+    refreshSearchIndex();
     ensureSelectionValid();
     state.dirty = !vaultMatchesBase();
     render();
@@ -1439,14 +1854,17 @@
 
   function openEditor(html, wide = false) {
     const dialog = $("editorDialog");
+    editorReturnFocus = document.activeElement;
     dialog.classList.toggle("wide", wide);
+    dialog.setAttribute("aria-modal", "true");
     dialog.innerHTML = html;
     dialog.showModal();
     dialog.querySelectorAll("[data-dialog-cancel]").forEach((button) => {
       button.addEventListener("click", closeEditor);
     });
     const firstField = dialog.querySelector("input, select, textarea");
-    if (firstField) firstField.focus();
+    const firstFocusable = firstField || dialog.querySelector("button");
+    if (firstFocusable) firstFocusable.focus();
   }
 
   function closeEditor() {
@@ -1823,6 +2241,18 @@
 
   function downloadBytes(bytes, filename) {
     const blob = new Blob([bytes], { type: "application/zip" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadText(text, filename, type) {
+    const blob = new Blob([text], { type: type || "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -2331,12 +2761,16 @@
   function renderSidebar() {
     const index = state.vault.index;
     const people = Core.searchPeople(index, state.personSearch);
+    const visible = people.slice(0, state.peopleLimit);
+    const more = people.length > visible.length
+      ? `<button type="button" class="small more-button" data-action="show-more-people">Pokaż więcej osób (${people.length - visible.length})</button>`
+      : "";
     $("peopleList").innerHTML = people.length
-      ? people.map((person) => `
+      ? visible.map((person) => `
         <button type="button" class="person-item${person.id === state.selectedPersonId ? " active" : ""}" data-person-id="${esc(person.id)}">
           <span class="person-name"><span class="conf conf-${esc(person.confidence)}"></span>${esc(person.displayName || "NN")}</span>
           <span class="person-dates">${esc(Core.lifeDates(person))}</span>
-        </button>`).join("")
+        </button>`).join("") + more
       : `<div class="empty"><strong>Brak osób</strong>Zmień frazę wyszukiwania.</div>`;
     $("stats").textContent =
       `${index.people.length} osób · ${index.relationships.length} relacji · ` +
@@ -2405,6 +2839,8 @@
       $("mainView").innerHTML = renderResearchView();
     } else if (state.tab === "history") {
       $("mainView").innerHTML = renderHistoryView();
+    } else if (state.tab === "data") {
+      $("mainView").innerHTML = renderDataView();
     } else if (state.tab === "search") {
       $("mainView").innerHTML = renderSearchView();
     } else {
@@ -2491,13 +2927,17 @@
       if (!dossiers.length) {
         return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2>${newDossierButton}</div><div class="empty"><strong>Brak dokumentów</strong>Vault nie zawiera jeszcze dokumentów Markdown.</div></div>`;
       }
-      const items = dossiers.map((dossier) => `
+      const visible = dossiers.slice(0, state.documentLimit);
+      const items = visible.map((dossier) => `
         <button type="button" class="doc-item" data-dossier-id="${esc(dossier.id)}">
           <span class="doc-title">${esc(dossier.title)}</span>
           <span class="doc-meta">${esc(KIND_PL[dossier.kind] || dossier.kind)} · ${esc(subjectNames(dossier))} · ${esc(PRIVACY_PL[dossier.privacy] || dossier.privacy)}</span>
           ${(dossier.tags || []).length ? `<span class="tags">${dossier.tags.map((tag) => `<span class="tag">${esc(tag)}</span>`).join("")}</span>` : ""}
         </button>`).join("");
-      return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2><span class="muted">${dossiers.length} dokumentów</span>${newDossierButton}</div><div class="doc-list">${items}</div></div>`;
+      const more = dossiers.length > visible.length
+        ? `<button type="button" class="small more-button" data-action="show-more-documents">Pokaż więcej dokumentów (${dossiers.length - visible.length})</button>`
+        : "";
+      return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2><span class="muted">${dossiers.length} dokumentów</span>${newDossierButton}</div><div class="doc-list">${items}${more}</div></div>`;
     }
     const dossier = maps.dossiers.get(state.selectedDossierId);
     if (!dossier) {
@@ -2546,13 +2986,21 @@
   }
 
   function renderSearchResults(query) {
-    const result = Core.searchAll(state.vault.index, fileTexts(), query);
+    const result = Core.searchAll(state.vault.index, fileTexts(), query, state.vault.searchIndex);
     const maps = state.vault.maps;
     const sections = [];
+    let truncated = false;
+    const cap = (items) => {
+      if (items.length > state.searchLimit) {
+        truncated = true;
+        return items.slice(0, state.searchLimit);
+      }
+      return items;
+    };
     if (result.people.length) {
       sections.push(`<section class="search-group">
         <h3>Osoby <span class="muted">${result.people.length}</span></h3>
-        <div class="search-list">${result.people.map((person) => `
+        <div class="search-list">${cap(result.people).map((person) => `
           <button type="button" class="search-item" data-person-id="${esc(person.id)}">
             <span class="search-item-title">${esc(person.displayName || "NN")}</span>
             <span class="search-item-meta">${esc(Core.lifeDates(person))}</span>
@@ -2562,7 +3010,7 @@
     if (result.events.length) {
       sections.push(`<section class="search-group">
         <h3>Wydarzenia <span class="muted">${result.events.length}</span></h3>
-        <div class="search-list">${result.events.map((event) => {
+        <div class="search-list">${cap(result.events).map((event) => {
           const person = maps.people.get(event.personId);
           return `<button type="button" class="search-item" data-person-id="${esc(event.personId)}">
             <span class="search-item-title">${esc(event.title || EVENT_PL[event.type] || event.type)}</span>
@@ -2574,7 +3022,7 @@
     if (result.sources.length) {
       sections.push(`<section class="search-group">
         <h3>Źródła <span class="muted">${result.sources.length}</span></h3>
-        <div class="search-list">${result.sources.map((source) => `
+        <div class="search-list">${cap(result.sources).map((source) => `
           <button type="button" class="search-item" data-source-id="${esc(source.id)}">
             <span class="search-item-title">${esc(source.title || "(bez tytułu)")}</span>
             <span class="search-item-meta">${esc([source.author, source.date].filter(Boolean).join(" · ") || "brak autora i daty")}</span>
@@ -2584,7 +3032,7 @@
     if (result.dossiers.length) {
       sections.push(`<section class="search-group">
         <h3>Dokumenty <span class="muted">${result.dossiers.length}</span></h3>
-        <div class="search-list">${result.dossiers.map((dossier) => `
+        <div class="search-list">${cap(result.dossiers).map((dossier) => `
           <button type="button" class="search-item search-doc" data-dossier-id="${esc(dossier.id)}">
             <span class="search-item-title">${esc(dossier.title || "(bez tytułu)")}</span>
             <span class="search-item-meta">${esc(KIND_PL[dossier.kind] || dossier.kind)}${dossier.snippet ? " · " + esc(dossier.snippet) : ""}</span>
@@ -2594,7 +3042,7 @@
     if (result.research.length) {
       sections.push(`<section class="search-group">
         <h3>Badania <span class="muted">${result.research.length}</span></h3>
-        <div class="search-list">${result.research.map((item) => `
+        <div class="search-list">${cap(result.research).map((item) => `
           <button type="button" class="search-item" data-action="edit-research" data-research-id="${esc(item.id)}">
             <span class="search-item-title">${esc(item.question || item.id)}</span>
             <span class="search-item-meta">${esc(RESEARCH_STATUS_PL[item.status] || item.status)}${item.hypothesis ? " · " + esc(item.hypothesis) : ""}</span>
@@ -2605,6 +3053,9 @@
     if (!total) {
       return `<div class="empty"><strong>Brak wyników</strong>Nie znaleziono dopasowań w osobach, wydarzeniach, źródłach ani treści dokumentów.</div>`;
     }
+    if (truncated) {
+      sections.push(`<div class="inline-actions"><button type="button" class="small" data-action="show-more-search">Pokaż więcej wyników (${state.searchLimit + 100} na grupę)</button></div>`);
+    }
     return `<div class="search-summary muted">Znaleziono ${total} wyników.</div>${sections.join("")}`;
   }
 
@@ -2612,7 +3063,7 @@
     return `<div class="panel search-panel">
       <div class="panel-head"><h2>Szukaj</h2><span class="muted">osoby · wydarzenia · źródła · dokumenty</span></div>
       <div class="search-box"><input id="fullSearch" type="search" placeholder="Szukaj w całym vaultcie, w tym w treści dokumentów..." value="${esc(state.searchQuery)}" aria-label="Szukaj w vaultcie"></div>
-      <div id="searchResults" class="search-results">${renderSearchResults(state.searchQuery)}</div>
+      <div id="searchResults" class="search-results" aria-live="polite">${renderSearchResults(state.searchQuery)}</div>
     </div>`;
   }
 
@@ -2659,6 +3110,7 @@
     else if (state.tab === "sources") message = "Wybierz źródło z listy.";
     else if (state.tab === "research") message = "Pytania badawcze są widoczne w głównym panelu.";
     else if (state.tab === "history") message = "Kopie zapasowe i ich przywracanie są w głównym panelu.";
+    else if (state.tab === "data") message = "Import struktur CSV/GEDCOM jest w głównym panelu.";
     else message = "Raport walidacji jest widoczny w głównym panelu.";
     section.innerHTML = `<div class="empty">${esc(message)}</div>`;
   }

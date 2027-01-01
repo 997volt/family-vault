@@ -853,43 +853,81 @@
     return result;
   }
 
-  function searchAll(index, files, query) {
-    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const people = searchPeople(index, query);
-    const dossiers = searchDossiers(index, files, query);
-    const events = [...index.events].filter((event) => {
-      if (!tokens.length) return true;
+  function buildSearchIndex(index, files) {
+    const lower = (value) => String(value == null ? "" : value).toLowerCase();
+    const people = sortPeople(index.people).map((person) => {
+      const places = [];
+      for (const field of ["birth", "death", "burial"]) {
+        const event = person[field];
+        if (event) places.push(String(event.place || ""));
+      }
+      return {
+        item: person,
+        haystack: lower([
+          person.displayName,
+          ...(person.altNames || []),
+          ...(person.occupations || []),
+          person.notes || "",
+          ...places,
+        ].join(" ")),
+      };
+    });
+    const events = (index.events || []).map((event) => {
       const date = event.date || {};
-      const haystack = [
-        event.type,
-        event.title,
-        event.description,
-        event.place,
-        date.text,
-      ].join(" ").toLowerCase();
-      return tokens.every((token) => haystack.includes(token));
+      return {
+        item: event,
+        haystack: lower([event.type, event.title, event.description, event.place, date.text].join(" ")),
+      };
     });
-    const sources = [...index.sources]
+    const sources = [...(index.sources || [])]
       .sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "pl"))
-      .filter((source) => {
-        if (!tokens.length) return true;
-        const haystack = [
-          source.title,
-          source.author,
-          source.publication,
-          source.date,
-          source.url,
-          source.citation,
-          source.accessed,
-          source.notes,
-        ].join(" ").toLowerCase();
-        return tokens.every((token) => haystack.includes(token));
+      .map((source) => ({
+        item: source,
+        haystack: lower([
+          source.title, source.author, source.publication, source.date,
+          source.url, source.citation, source.accessed, source.notes,
+        ].join(" ")),
+      }));
+    const dossiers = [...(index.dossiers || [])]
+      .sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "pl"))
+      .map((metadata) => {
+        const content = files.has(metadata.file) ? files.get(metadata.file) : "";
+        return {
+          item: metadata,
+          content,
+          haystack: lower([metadata.title, ...(metadata.tags || []), content].join(" ")),
+        };
       });
-    const research = [...(index.research || [])].filter((item) => {
-      if (!tokens.length) return true;
-      const haystack = [item.question, item.hypothesis, item.notes].join(" ").toLowerCase();
-      return tokens.every((token) => haystack.includes(token));
-    });
+    const research = [...(index.research || [])].map((item) => ({
+      item,
+      haystack: lower([item.question, item.hypothesis, item.notes].join(" ")),
+    }));
+    return { people, events, sources, dossiers, research };
+  }
+
+  function searchAll(index, files, query, prepared) {
+    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const cache = prepared || buildSearchIndex(index, files);
+    const matches = (entry) => !tokens.length || tokens.every((token) => entry.haystack.includes(token));
+    const people = cache.people.filter(matches).map((entry) => entry.item);
+    const events = cache.events.filter(matches).map((entry) => entry.item);
+    const sources = cache.sources.filter(matches).map((entry) => entry.item);
+    const dossiers = [];
+    for (const entry of cache.dossiers) {
+      if (!matches(entry)) continue;
+      if (!tokens.length) {
+        dossiers.push({ ...entry.item, snippet: "" });
+        continue;
+      }
+      const content = entry.content;
+      const lowerContent = content.toLowerCase();
+      const positions = tokens.map((token) => lowerContent.indexOf(token)).filter((position) => position >= 0);
+      const position = positions.length ? Math.min(...positions) : 0;
+      const start = Math.max(0, position - 80);
+      const end = Math.min(content.length, position + 160);
+      dossiers.push({ ...entry.item, snippet: content.slice(start, end).replace(/\s+/g, " ").trim() });
+    }
+    const research = cache.research.filter(matches).map((entry) => entry.item);
     return { query, people, events, sources, dossiers, research };
   }
 
@@ -1276,6 +1314,210 @@
     return output;
   }
 
+  function parseCsv(content) {
+    if (typeof content !== "string" || !content.trim()) throw new Error("CSV content must not be empty");
+    const text = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
+    let delimiter = ",";
+    const firstLine = text.split(/\r?\n/, 1)[0] || "";
+    let depth = 0;
+    const counts = { ",": 0, ";": 0, "\t": 0 };
+    for (const char of firstLine) {
+      if (char === '"') depth = depth ? 0 : 1;
+      else if (!depth && char in counts) counts[char] += 1;
+    }
+    delimiter = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+    const rows = [];
+    const row = [];
+    let field = "";
+    let quoted = false;
+    let line = 1;
+    const pushField = () => { row.push(field); field = ""; };
+    const pushRow = () => {
+      pushField();
+      rows.push(row.splice(0, row.length));
+    };
+    for (let index = 0; index < text.length; index += 1) {
+      const char = text[index];
+      if (quoted) {
+        if (char === '"') {
+          if (text[index + 1] === '"') { field += '"'; index += 1; }
+          else quoted = false;
+        } else {
+          field += char;
+          if (char === "\n") line += 1;
+        }
+        continue;
+      }
+      if (char === '"' && field === "") quoted = true;
+      else if (char === delimiter) pushField();
+      else if (char === "\r" || char === "\n") {
+        if (char === "\r" && text[index + 1] === "\n") index += 1;
+        pushRow();
+        line += 1;
+      } else field += char;
+    }
+    if (quoted) throw new Error("CSV has an unterminated quoted field");
+    if (field !== "" || row.length) pushRow();
+    if (!rows.length) throw new Error("CSV must have a header row");
+    const headers = rows.shift().map((header) => header.trim());
+    if (!headers.length || headers.every((header) => !header)) throw new Error("CSV must have a header row");
+    const objects = [];
+    for (const values of rows) {
+      if (!values.some((value) => String(value).trim())) continue;
+      const object = { _line: line };
+      headers.forEach((header, index) => {
+        if (header) object[header] = String(values[index] ?? "").trim();
+      });
+      objects.push(object);
+    }
+    return { headers, rows: objects, delimiter };
+  }
+
+  function splitCsvList(value) {
+    return String(value || "").split(/[;|]/).map((part) => part.trim()).filter(Boolean);
+  }
+
+  function csvEvent(row, prefix) {
+    const yearRaw = String(row[prefix + "Year"] || "").trim();
+    let year = null;
+    if (yearRaw) {
+      if (!/^-?\d+$/.test(yearRaw)) throw new Error(`${prefix}Year must be an integer`);
+      year = Number(yearRaw);
+    }
+    return {
+      date: {
+        text: String(row[prefix + "Date"] || "").trim(),
+        year,
+        qualifier: String(row[prefix + "Qualifier"] || "unknown").trim() || "unknown",
+      },
+      place: String(row[prefix + "Place"] || "").trim(),
+    };
+  }
+
+  function csvRecord(kind, row) {
+    const get = (key) => String(row[key] || "").trim();
+    if (kind === "people") {
+      const displayName = get("displayName") || [get("firstName"), get("lastName")].filter(Boolean).join(" ");
+      const record = {
+        displayName,
+        altNames: splitCsvList(get("altNames")),
+        sex: get("sex") || "U",
+        birth: csvEvent(row, "birth"),
+        death: csvEvent(row, "death"),
+        burial: csvEvent(row, "burial"),
+        occupations: splitCsvList(get("occupations")),
+        notes: get("notes"),
+        sources: splitCsvList(get("sources")),
+      };
+      if (get("id")) record.id = get("id");
+      if (get("confidence")) record.confidence = get("confidence");
+      return normalizePerson(record);
+    }
+    if (kind === "relationships") {
+      const type = get("type");
+      let record;
+      if (type === "parent-child") {
+        record = {
+          type,
+          parent: get("parent"),
+          child: get("child"),
+          qualifier: get("qualifier") || "unknown",
+          confidence: get("confidence") || "unknown",
+          notes: get("notes"),
+          sources: splitCsvList(get("sources")),
+        };
+      } else if (type === "spouse") {
+        record = {
+          type,
+          personA: get("personA"),
+          personB: get("personB"),
+          status: get("status") || "unknown",
+          confidence: get("confidence") || "unknown",
+          notes: get("notes"),
+          sources: splitCsvList(get("sources")),
+        };
+      } else {
+        throw new Error("relationship type must be parent-child or spouse");
+      }
+      if (get("id")) record.id = get("id");
+      return normalizeRelationship(record);
+    }
+    if (kind === "sources") {
+      const record = {};
+      for (const field of ["title", "author", "publication", "date", "url", "citation", "accessed", "notes"]) {
+        record[field] = get(field);
+      }
+      if (get("id")) record.id = get("id");
+      return normalizeSource(record);
+    }
+    throw new Error("unsupported CSV kind: " + kind);
+  }
+
+  function gedcomDate(value) {
+    const text = String(value || "").trim();
+    const yearMatch = /\b(1[0-9]{3}|2[0-9]{3})\b/.exec(text);
+    const year = yearMatch ? Number(yearMatch[1]) : null;
+    const upper = text.toUpperCase();
+    let qualifier = "unknown";
+    if (upper.startsWith("ABT")) qualifier = "approx";
+    else if (upper.startsWith("BEF")) qualifier = "before";
+    else if (upper.startsWith("AFT")) qualifier = "after";
+    else if (year !== null) qualifier = "exact";
+    return { text, year, qualifier };
+  }
+
+  function parseGedcom(content) {
+    if (typeof content !== "string" || !content.trim()) throw new Error("GEDCOM content must not be empty");
+    const people = [];
+    const families = [];
+    let current = null;
+    let eventName = null;
+    for (const raw of content.split(/\r?\n/)) {
+      if (!raw.trim()) continue;
+      const match = /^\s*(\d+)\s+(?:(@[^@]+@)\s+)?([A-Za-z0-9_]+)(?:\s+(.*))?$/.exec(raw);
+      if (!match) throw new Error("invalid GEDCOM line: " + raw);
+      const level = Number(match[1]);
+      const xref = match[2] || "";
+      const tag = match[3];
+      const value = String(match[4] || "").trim();
+      if (level === 0) {
+        eventName = null;
+        current = null;
+        if (xref && tag === "INDI") {
+          current = { xref, names: [], sex: "U", birth: null, death: null, burial: null, notes: [] };
+          people.push(current);
+        } else if (xref && tag === "FAM") {
+          current = { xref, husb: [], wife: [], chil: [] };
+          families.push(current);
+        }
+        continue;
+      }
+      if (!current) continue;
+      if (level === 1) {
+        if (tag === "BIRT" || tag === "DEAT" || tag === "BURI") {
+          eventName = { BIRT: "birth", DEAT: "death", BURI: "burial" }[tag];
+        } else {
+          eventName = null;
+          if (tag === "NAME" && value) current.names.push(value);
+          else if (tag === "SEX" && value) current.sex = ["M", "F", "X"].includes(value.toUpperCase()) ? value.toUpperCase() : "U";
+          else if (tag === "HUSB" && value) current.husb.push(value);
+          else if (tag === "WIFE" && value) current.wife.push(value);
+          else if (tag === "CHIL" && value) current.chil.push(value);
+          else if (tag === "NOTE" && value) current.notes.push(value);
+        }
+        continue;
+      }
+      if (level === 2 && eventName && (tag === "DATE" || tag === "PLAC")) {
+        if (!current[eventName]) {
+          current[eventName] = { date: { text: "", year: null, qualifier: "unknown" }, place: "" };
+        }
+        if (tag === "DATE") current[eventName].date = gedcomDate(value);
+        else current[eventName].place = value;
+      }
+    }
+    return { people, families };
+  }
+
   function extractVaultFromEntries(entries) {
     const candidates = [...entries.keys()].filter(
       (path) => path === "family-vault.json" || path.endsWith("/family-vault.json")
@@ -1305,6 +1547,114 @@
       ? prefix.replace(/\/$/, "").split("/").pop()
       : "ZIP vault";
     return { indexText, files, name: displayName };
+  }
+
+  function csvCell(value) {
+    const text = String(value == null ? "" : value);
+    return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  }
+
+  function csvLine(values) {
+    return values.map(csvCell).join(",");
+  }
+
+  function exportCsv(index, kind) {
+    if (!["people", "relationships", "sources"].includes(kind)) throw new Error("unsupported CSV kind: " + kind);
+    const lines = [];
+    const event = (prefix, value) => {
+      const eventValue = isObject(value) ? value : {};
+      const date = isObject(eventValue.date) ? eventValue.date : {};
+      return [prefix + "Date", date.text || "", prefix + "Year", date.year == null ? "" : date.year, prefix + "Qualifier", date.qualifier || "", prefix + "Place", eventValue.place || ""];
+    };
+    if (kind === "people") {
+      lines.push(csvLine(["id", "displayName", "altNames", "sex", "birthDate", "birthYear", "birthQualifier", "birthPlace", "deathDate", "deathYear", "deathQualifier", "deathPlace", "burialDate", "burialYear", "burialQualifier", "burialPlace", "occupations", "notes", "sources", "confidence"]));
+      for (const person of index.people || []) {
+        lines.push(csvLine([
+          person.id, person.displayName, (person.altNames || []).join(";"), person.sex,
+          ...event("birth", person.birth), ...event("death", person.death), ...event("burial", person.burial),
+          (person.occupations || []).join(";"), person.notes, (person.sources || []).join(";"), person.confidence,
+        ]));
+      }
+    } else if (kind === "relationships") {
+      lines.push(csvLine(["id", "type", "parent", "child", "personA", "personB", "qualifier", "status", "confidence", "notes", "sources"]));
+      for (const item of index.relationships || []) {
+        lines.push(csvLine([
+          item.id, item.type, item.parent, item.child, item.personA, item.personB,
+          item.qualifier, item.status, item.confidence, item.notes, (item.sources || []).join(";"),
+        ]));
+      }
+    } else {
+      lines.push(csvLine(["id", "title", "author", "publication", "date", "url", "citation", "accessed", "notes"]));
+      for (const item of index.sources || []) {
+        lines.push(csvLine([item.id, item.title, item.author, item.publication, item.date, item.url, item.citation, item.accessed, item.notes]));
+      }
+    }
+    return lines.join("\n") + "\n";
+  }
+
+  function exportGedcom(index) {
+    const people = index.people || [];
+    const relationships = index.relationships || [];
+    const xref = new Map(people.map((person, i) => [person.id, "@I" + (i + 1) + "@"]));
+    const partner = new Map();
+    for (const rel of relationships) {
+      if (rel.type === "spouse" && rel.personA && rel.personB) {
+        partner.set(rel.personA, rel.personB);
+        partner.set(rel.personB, rel.personA);
+      }
+    }
+    const families = new Map();
+    const familyFor = (parents) => {
+      const key = [...parents].sort().join("|");
+      if (!families.has(key)) families.set(key, { parents: [...parents], children: [] });
+      return families.get(key);
+    };
+    for (const rel of relationships) {
+      if (rel.type === "spouse" && rel.personA && rel.personB) familyFor([rel.personA, rel.personB]);
+    }
+    for (const rel of relationships) {
+      if (rel.type !== "parent-child" || !rel.parent || !rel.child) continue;
+      const spouse = partner.get(rel.parent);
+      const family = familyFor(spouse ? [rel.parent, spouse] : [rel.parent]);
+      if (!family.children.includes(rel.child)) family.children.push(rel.child);
+    }
+    const lines = ["0 HEAD", "1 GEDC", "2 VERS 5.5.1", "1 CHAR UTF-8"];
+    for (const person of people) {
+      lines.push("0 " + xref.get(person.id) + " INDI");
+      lines.push("1 NAME " + String(person.displayName || "").replace(/[\r\n]+/g, " "));
+      if (["M", "F", "X"].includes(person.sex)) lines.push("1 SEX " + person.sex);
+      for (const [tag, key] of [["BIRT", "birth"], ["DEAT", "death"], ["BURI", "burial"]]) {
+        const eventValue = person[key];
+        if (!isObject(eventValue)) continue;
+        const date = isObject(eventValue.date) ? eventValue.date : {};
+        const dateText = String(date.text || date.year || "");
+        const place = String(eventValue.place || "");
+        if (!dateText && !place) continue;
+        lines.push("1 " + tag);
+        if (dateText) lines.push("2 DATE " + dateText);
+        if (place) lines.push("2 PLAC " + place);
+      }
+      const notes = String(person.notes || "").replace(/[\r\n]+/g, " ").trim();
+      if (notes) lines.push("1 NOTE " + notes);
+    }
+    let familyNo = 1;
+    for (const family of families.values()) {
+      lines.push("0 @F" + familyNo + "@ FAM");
+      familyNo += 1;
+      const knownParents = family.parents.filter((id) => xref.has(id));
+      const ordered = [...knownParents].sort((a, b) => {
+        const pa = people.find((person) => person.id === a);
+        const pb = people.find((person) => person.id === b);
+        return (pa && pa.sex === "F" ? 1 : 0) - (pb && pb.sex === "F" ? 1 : 0);
+      });
+      for (const parent of ordered) {
+        const person = people.find((item) => item.id === parent);
+        lines.push("1 " + (person && person.sex === "F" ? "WIFE" : "HUSB") + " " + xref.get(parent));
+      }
+      for (const child of family.children) if (xref.has(child)) lines.push("1 CHIL " + xref.get(child));
+    }
+    lines.push("0 TRLR");
+    return lines.join("\n") + "\n";
   }
 
   const api = {
@@ -1338,6 +1688,7 @@
     searchPeople,
     searchDossiers,
     searchAll,
+    buildSearchIndex,
     safeUrl,
     renderMarkdown,
     sha256Hex,
@@ -1345,6 +1696,11 @@
     readZip,
     writeZip,
     extractVaultFromEntries,
+    parseCsv,
+    parseGedcom,
+    csvRecord,
+    exportCsv,
+    exportGedcom,
   };
 
   global.FamilyVaultCore = api;
