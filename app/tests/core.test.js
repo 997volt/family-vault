@@ -459,3 +459,19 @@ test("exports CSV and GEDCOM from a vault index", async () => {
   assert.equal(parsedGedcom.people.length, 2);
   assert.equal(parsedGedcom.families.length, 1);
 });
+
+test("builds and reuses a search index for a larger synthetic vault", async () => {
+  const fixture = await makeFixture();
+  const bigIndex = { ...fixture.index };
+  bigIndex.people = Array.from({ length: 2000 }, (_, i) => ({
+    ...fixture.index.people[0],
+    id: "p_big_" + i,
+    displayName: "Synthetic Person " + i,
+    notes: i === 1999 ? "needle in the haystack" : "",
+  }));
+  const cache = core.buildSearchIndex(bigIndex, fixture.files);
+  assert.equal(cache.people.length, 2000);
+  const result = core.searchAll(bigIndex, fixture.files, "needle", cache);
+  assert.equal(result.people.length, 1);
+  assert.equal(result.people[0].id, "p_big_1999");
+});

@@ -853,43 +853,81 @@
     return result;
   }
 
-  function searchAll(index, files, query) {
-    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const people = searchPeople(index, query);
-    const dossiers = searchDossiers(index, files, query);
-    const events = [...index.events].filter((event) => {
-      if (!tokens.length) return true;
+  function buildSearchIndex(index, files) {
+    const lower = (value) => String(value == null ? "" : value).toLowerCase();
+    const people = sortPeople(index.people).map((person) => {
+      const places = [];
+      for (const field of ["birth", "death", "burial"]) {
+        const event = person[field];
+        if (event) places.push(String(event.place || ""));
+      }
+      return {
+        item: person,
+        haystack: lower([
+          person.displayName,
+          ...(person.altNames || []),
+          ...(person.occupations || []),
+          person.notes || "",
+          ...places,
+        ].join(" ")),
+      };
+    });
+    const events = (index.events || []).map((event) => {
       const date = event.date || {};
-      const haystack = [
-        event.type,
-        event.title,
-        event.description,
-        event.place,
-        date.text,
-      ].join(" ").toLowerCase();
-      return tokens.every((token) => haystack.includes(token));
+      return {
+        item: event,
+        haystack: lower([event.type, event.title, event.description, event.place, date.text].join(" ")),
+      };
     });
-    const sources = [...index.sources]
+    const sources = [...(index.sources || [])]
       .sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "pl"))
-      .filter((source) => {
-        if (!tokens.length) return true;
-        const haystack = [
-          source.title,
-          source.author,
-          source.publication,
-          source.date,
-          source.url,
-          source.citation,
-          source.accessed,
-          source.notes,
-        ].join(" ").toLowerCase();
-        return tokens.every((token) => haystack.includes(token));
+      .map((source) => ({
+        item: source,
+        haystack: lower([
+          source.title, source.author, source.publication, source.date,
+          source.url, source.citation, source.accessed, source.notes,
+        ].join(" ")),
+      }));
+    const dossiers = [...(index.dossiers || [])]
+      .sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "pl"))
+      .map((metadata) => {
+        const content = files.has(metadata.file) ? files.get(metadata.file) : "";
+        return {
+          item: metadata,
+          content,
+          haystack: lower([metadata.title, ...(metadata.tags || []), content].join(" ")),
+        };
       });
-    const research = [...(index.research || [])].filter((item) => {
-      if (!tokens.length) return true;
-      const haystack = [item.question, item.hypothesis, item.notes].join(" ").toLowerCase();
-      return tokens.every((token) => haystack.includes(token));
-    });
+    const research = [...(index.research || [])].map((item) => ({
+      item,
+      haystack: lower([item.question, item.hypothesis, item.notes].join(" ")),
+    }));
+    return { people, events, sources, dossiers, research };
+  }
+
+  function searchAll(index, files, query, prepared) {
+    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const cache = prepared || buildSearchIndex(index, files);
+    const matches = (entry) => !tokens.length || tokens.every((token) => entry.haystack.includes(token));
+    const people = cache.people.filter(matches).map((entry) => entry.item);
+    const events = cache.events.filter(matches).map((entry) => entry.item);
+    const sources = cache.sources.filter(matches).map((entry) => entry.item);
+    const dossiers = [];
+    for (const entry of cache.dossiers) {
+      if (!matches(entry)) continue;
+      if (!tokens.length) {
+        dossiers.push({ ...entry.item, snippet: "" });
+        continue;
+      }
+      const content = entry.content;
+      const lowerContent = content.toLowerCase();
+      const positions = tokens.map((token) => lowerContent.indexOf(token)).filter((position) => position >= 0);
+      const position = positions.length ? Math.min(...positions) : 0;
+      const start = Math.max(0, position - 80);
+      const end = Math.min(content.length, position + 160);
+      dossiers.push({ ...entry.item, snippet: content.slice(start, end).replace(/\s+/g, " ").trim() });
+    }
+    const research = cache.research.filter(matches).map((entry) => entry.item);
     return { query, people, events, sources, dossiers, research };
   }
 
@@ -1650,6 +1688,7 @@
     searchPeople,
     searchDossiers,
     searchAll,
+    buildSearchIndex,
     safeUrl,
     renderMarkdown,
     sha256Hex,
