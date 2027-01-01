@@ -1463,3 +1463,42 @@ button.small {
   margin: 8px 0 4px;
   line-height: 1.5;
 }
+
+/* Phase 7 — backup history */
+.history-list {
+  display: grid;
+  gap: 8px;
+  max-width: 950px;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+}
+
+.history-main {
+  min-width: 0;
+}
+
+.history-main code {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
