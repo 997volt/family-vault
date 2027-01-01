@@ -57,6 +57,79 @@
     migration: "migracja",
     other: "inne",
   };
+  const VALIDATION_KIND_PL = {
+    person: "Osoba",
+    relationship: "Relacja",
+    event: "Wydarzenie",
+    source: "Źródło",
+    dossier: "Dokument",
+    media: "Media",
+    research: "Badanie",
+  };
+  const VALIDATION_FIELD_PL = {
+    schema: "schemat",
+    revision: "rewizja",
+    meta: "metadane",
+    people: "osoby",
+    relationships: "relacje",
+    events: "wydarzenia",
+    sources: "źródła",
+    dossiers: "dokumenty",
+    media: "media",
+    research: "badania",
+    id: "identyfikator",
+    displayName: "nazwa wyświetlana",
+    altNames: "inne nazwiska",
+    sex: "płeć",
+    confidence: "pewność",
+    occupations: "zawody",
+    notes: "notatki",
+    birth: "urodzenie",
+    death: "śmierć",
+    burial: "pochówek",
+    date: "data",
+    text: "opis daty",
+    year: "rok",
+    month: "miesiąc",
+    day: "dzień",
+    qualifier: "kwalifikator",
+    place: "miejsce",
+    note: "notatka",
+    title: "tytuł",
+    author: "autor",
+    publication: "publikacja",
+    url: "URL",
+    citation: "cytowanie",
+    accessed: "data dostępu",
+    file: "plik",
+    contentHash: "suma kontrolna",
+    sizeBytes: "rozmiar",
+    contentType: "typ MIME",
+    personId: "osoba",
+    subjectIds: "osoby",
+    dossierIds: "dokumenty",
+    question: "pytanie",
+    hypothesis: "hipoteza",
+    status: "status",
+    kind: "typ",
+    privacy: "prywatność",
+    tags: "tagi",
+    parent: "rodzic",
+    child: "dziecko",
+    personA: "osoba A",
+    personB: "osoba B",
+    createdAt: "data utworzenia",
+    updatedAt: "data aktualizacji",
+  };
+  const VALIDATION_ID_KINDS = {
+    p: "person",
+    r: "relationship",
+    e: "event",
+    s: "source",
+    d: "dossier",
+    m: "media",
+    q: "research",
+  };
 
   const state = {
     vault: null,
@@ -583,6 +656,12 @@
       handleAction(actionTarget.dataset.action, actionTarget.dataset);
       return;
     }
+    const openTabTarget = event.target.closest("[data-open-tab]");
+    if (openTabTarget) {
+      event.preventDefault();
+      setTab(openTabTarget.dataset.openTab);
+      return;
+    }
     const personTarget = event.target.closest("[data-person-id]");
     if (personTarget) {
       event.preventDefault();
@@ -971,27 +1050,33 @@
 
   function historyIndexDiff(currentIndex, backupIndex) {
     const collections = [
-      ["people", "osoby"],
-      ["relationships", "relacje"],
-      ["events", "wydarzenia"],
-      ["sources", "źródła"],
-      ["dossiers", "dokumenty"],
-      ["media", "media"],
-      ["research", "badania"],
+      ["people", "osoby", "person"],
+      ["relationships", "relacje", "relationship"],
+      ["events", "wydarzenia", "event"],
+      ["sources", "źródła", "source"],
+      ["dossiers", "dokumenty", "dossier"],
+      ["media", "media", "media"],
+      ["research", "badania", "research"],
     ];
     const parts = [];
-    for (const [key, label] of collections) {
+    for (const [key, label, kind] of collections) {
       const current = new Map((currentIndex[key] || []).map((item) => [item.id, item]));
       const backup = new Map((backupIndex[key] || []).map((item) => [item.id, item]));
       const added = [...backup.keys()].filter((id) => !current.has(id));
       const removed = [...current.keys()].filter((id) => !backup.has(id));
       const changed = [...backup.keys()].filter((id) => current.has(id) && JSON.stringify(current.get(id)) !== JSON.stringify(backup.get(id)));
       if (added.length || removed.length || changed.length) {
+        const names = (ids, sourceIndex) => {
+          const shown = ids.slice(0, 8)
+            .map((id) => esc(entityNameFromIndex(kind, id, sourceIndex)))
+            .join(", ");
+          return `${shown}${ids.length > 8 ? "…" : ""}`;
+        };
         const pieces = [];
-        if (added.length) pieces.push(`dodane: ${added.length}`);
-        if (removed.length) pieces.push(`usunięte: ${removed.length}`);
-        if (changed.length) pieces.push(`zmienione: ${changed.length}`);
-        parts.push(`<li>${esc(label)} — ${esc(pieces.join(", "))}${changed.length ? ` (${esc(changed.slice(0, 8).join(", "))}${changed.length > 8 ? "…" : ""})` : ""}</li>`);
+        if (added.length) pieces.push(`dodane: ${added.length} (${names(added, backupIndex)})`);
+        if (removed.length) pieces.push(`usunięte: ${removed.length} (${names(removed, currentIndex)})`);
+        if (changed.length) pieces.push(`zmienione: ${changed.length} (${names(changed, currentIndex)})`);
+        parts.push(`<li>${esc(label)} — ${pieces.join(", ")}</li>`);
       }
     }
     if (currentIndex.meta.title !== backupIndex.meta.title || currentIndex.meta.description !== backupIndex.meta.description) {
@@ -3086,6 +3171,188 @@
     </div>`;
   }
 
+  function entityNameFromIndex(kind, id, index) {
+    if (!index) return id;
+    const people = index.people || [];
+    const personName = (personId) => {
+      const person = people.find((item) => item.id === personId);
+      return person ? (person.displayName || "NN") : personId;
+    };
+    if (kind === "relationship") {
+      const relationship = (index.relationships || []).find((item) => item.id === id);
+      if (!relationship) return id;
+      if (relationship.type === "spouse") {
+        return `${personName(relationship.personA)} – ${personName(relationship.personB)}`;
+      }
+      return `${personName(relationship.parent)} → ${personName(relationship.child)}`;
+    }
+    const collections = {
+      person: people,
+      event: index.events,
+      source: index.sources,
+      dossier: index.dossiers,
+      media: index.media,
+      research: index.research,
+    };
+    const item = (collections[kind] || []).find((entry) => entry.id === id);
+    if (!item) return id;
+    if (kind === "person") return item.displayName || "NN";
+    if (kind === "research") return item.question || "(bez pytania)";
+    if (kind === "event") return item.title || "(bez tytułu)";
+    if (kind === "media") return item.title || item.file || "(bez nazwy)";
+    return item.title || "(bez tytułu)";
+  }
+
+  function entityName(kind, id) {
+    return state.vault ? entityNameFromIndex(kind, id, state.vault.index) : id;
+  }
+
+  function validationEntityLink(kind, id) {
+    const name = esc(entityName(kind, id) || id);
+    if (!state.vault) return `<span>${name}</span>`;
+    const maps = state.vault.maps;
+    if (kind === "person" && maps.people.has(id)) {
+      return `<button type="button" class="link-button" data-person-id="${esc(id)}">${name}</button>`;
+    }
+    if (kind === "source" && maps.sources.has(id)) {
+      return `<button type="button" class="link-button" data-source-id="${esc(id)}">${name}</button>`;
+    }
+    if (kind === "dossier" && maps.dossiers.has(id)) {
+      return `<button type="button" class="link-button" data-dossier-id="${esc(id)}">${name}</button>`;
+    }
+    if (kind === "event") {
+      const event = (state.vault.index.events || []).find((item) => item.id === id);
+      if (event && maps.people.has(event.personId)) {
+        return `<button type="button" class="link-button" data-person-id="${esc(event.personId)}">${name}</button>`;
+      }
+    }
+    if (kind === "relationship") {
+      const relationship = (state.vault.index.relationships || []).find((item) => item.id === id);
+      const personId = relationship ? (relationship.parent || relationship.personA) : "";
+      if (personId && maps.people.has(personId)) {
+        return `<button type="button" class="link-button" data-person-id="${esc(personId)}">${name}</button>`;
+      }
+    }
+    if (kind === "media") {
+      const media = (state.vault.index.media || []).find((item) => item.id === id);
+      if (media && media.dossierId && maps.dossiers.has(media.dossierId)) {
+        return `<button type="button" class="link-button" data-dossier-id="${esc(media.dossierId)}">${name}</button>`;
+      }
+    }
+    if (kind === "research") {
+      return `<button type="button" class="link-button" data-open-tab="research">${name}</button>`;
+    }
+    return `<span>${name}</span>`;
+  }
+
+  function translateFieldPath(path) {
+    const clean = String(path || "").replace(/^:/, "").replace(/^\./, "");
+    if (!clean) return "";
+    return clean.split(".").map((token) => {
+      const match = /^([A-Za-z0-9_]+)(\[\d+\])?$/.exec(token);
+      if (!match) return token;
+      const label = VALIDATION_FIELD_PL[match[1]] || match[1];
+      return label + (match[2] || "");
+    }).join(" › ");
+  }
+
+  function translateValidationPhrase(phrase) {
+    const text = String(phrase || "").trim();
+    const exact = {
+      "expected a string": "musi być tekstem",
+      "expected a string or null": "musi być tekstem lub puste",
+      "expected an object": "musi być obiektem",
+      "expected an object or null": "musi być obiektem lub puste",
+      "expected a list": "musi być listą",
+      "expected a list of strings": "musi być listą tekstów",
+      "expected strings": "musi być tekstem",
+      "must not be empty": "nie może być puste",
+      "expected an integer or null": "musi być liczbą całkowitą lub puste",
+      "expected a non-negative integer": "musi być liczbą całkowitą nieujemną",
+      "invalid calendar date": "nieprawidłowa data kalendarzowa",
+      "month/day require a year": "miesiąc i dzień wymagają podania roku",
+      "day requires a month": "dzień wymaga podania miesiąca",
+      "empty date object": "pusta data",
+      "expected sha256:<64 hex characters>": "musi być sumą SHA-256 w formacie sha256:<64 znaki hex>",
+      "expected media/<id>/<filename>": "musi mieć postać media/<id>/<nazwa pliku>",
+      "inline content is not allowed in variant B": "treść osadzona w indeksie nie jest dozwolona",
+      "duplicate parent-child relationship": "zduplikowana relacja rodzic–dziecko",
+      "duplicate spouse relationship": "zduplikowana relacja małżeńska",
+      "a person cannot be their own parent": "osoba nie może być swoim rodzicem",
+      "a person cannot be their own spouse": "osoba nie może być swoim małżonkiem",
+      "contentHash does not match media file": "suma kontrolna nie odpowiada plikowi mediów",
+      "contentHash does not match file content": "suma kontrolna nie odpowiada treści pliku",
+      "sizeBytes does not match file size": "rozmiar nie odpowiada rozmiarowi pliku",
+    };
+    if (Object.prototype.hasOwnProperty.call(exact, text)) return exact[text];
+    let match;
+    if ((match = /^expected one of (.+)$/.exec(text))) return `musi być jedną z wartości: ${match[1]}`;
+    if ((match = /^expected (\d+)\.\.(\d+)$/.exec(text))) return `musi mieścić się w zakresie ${match[1]}–${match[2]}`;
+    if ((match = /^expected (.+) or (.+)$/.exec(text))) return `musi być ${match[1]} albo ${match[2]}`;
+    if ((match = /^expected "(.+)"$/.exec(text))) return `oczekiwano „${match[1]}”`;
+    if ((match = /^expected (dossiers\/\S+)$/.exec(text))) return `oczekiwano pliku ${match[1]}`;
+    if ((match = /^invalid ([a-z-]+) id (.+)$/.exec(text))) return `nieprawidłowy identyfikator (${match[1]}): ${match[2]}`;
+    if ((match = /^duplicate id (.+)$/.exec(text))) return `zduplikowany identyfikator ${match[1]}`;
+    if ((match = /^unknown (parent|child|person|source|subject|dossier|personA|personB) (.+)$/.exec(text))) {
+      const names = {
+        parent: "nieznany rodzic",
+        child: "nieznane dziecko",
+        person: "nieznana osoba",
+        source: "nieznane źródło",
+        subject: "nieznana osoba",
+        dossier: "nieznany dokument",
+        personA: "nieznana osoba",
+        personB: "nieznana osoba",
+      };
+      return `${names[match[1]] || "nieznana wartość"} ${match[2]}`;
+    }
+    if ((match = /^missing dossier file (.+)$/.exec(text))) return `brak pliku dokumentu ${match[1]}`;
+    if ((match = /^missing media file (.+)$/.exec(text))) return `brak pliku mediów ${match[1]}`;
+    if ((match = /^orphan dossier file: (.+)$/.exec(text))) return `osierocony plik dokumentu: ${match[1]}`;
+    if ((match = /^orphan media file: (.+)$/.exec(text))) return `osierocony plik mediów: ${match[1]}`;
+    if ((match = /^parent-child cycle involving (.+)$/.exec(text))) return `cykl relacji rodzic–dziecko obejmuje ${match[1]}`;
+    return text;
+  }
+
+  function replaceValidationIds(value) {
+    return String(value || "").replace(/"([psredmq]_[A-Za-z0-9_-]+)"/g, (match, id) => {
+      const kind = VALIDATION_ID_KINDS[id[0]];
+      return kind ? `„${entityName(kind, id)}”` : match;
+    });
+  }
+
+  function humanizeValidationDetail(rawDetail) {
+    const value = String(rawDetail || "");
+    const whole = translateValidationPhrase(value);
+    if (whole !== value) return replaceValidationIds(whole);
+    const colon = value.indexOf(": ");
+    const rawPath = colon >= 0 ? value.slice(0, colon) : "";
+    const message = colon >= 0 ? value.slice(colon + 2) : value;
+    const path = translateFieldPath(rawPath);
+    const translated = replaceValidationIds(translateValidationPhrase(message));
+    return path ? `${path}: ${translated}` : translated;
+  }
+
+  function parseValidationEntity(raw) {
+    const match = /^(person|relationship|event|source|dossier|media|research) ([A-Za-z0-9_-]+)(.*)$/s.exec(raw);
+    if (match) return { kind: match[1], id: match[2], rest: match[3] };
+    const idOnly = /^([psredmq]_[A-Za-z0-9_-]+): (.*)$/s.exec(raw);
+    if (idOnly) {
+      const kind = VALIDATION_ID_KINDS[idOnly[1][0]];
+      if (kind) return { kind, id: idOnly[1], rest: `: ${idOnly[2]}` };
+    }
+    return null;
+  }
+
+  function formatValidationEntry(raw) {
+    const entity = parseValidationEntity(raw);
+    if (!entity) return `<li>${esc(humanizeValidationDetail(raw))}</li>`;
+    const label = VALIDATION_KIND_PL[entity.kind] || entity.kind;
+    const name = validationEntityLink(entity.kind, entity.id);
+    const detail = humanizeValidationDetail(entity.rest);
+    return `<li><strong>${esc(label)}</strong> ${name}${detail ? ` — ${esc(detail)}` : ""}</li>`;
+  }
+
   function renderValidationView() {
     const report = state.vault.report;
     const sections = [];
@@ -3095,14 +3362,14 @@
     if (report.errors.length) {
       sections.push(
         `<h3>Błędy (${report.errors.length})</h3><ul class="error-list">` +
-        report.errors.map((error) => `<li>${esc(error)}</li>`).join("") +
+        report.errors.map(formatValidationEntry).join("") +
         "</ul>"
       );
     }
     if (report.warnings.length) {
       sections.push(
         `<h3>Ostrzeżenia (${report.warnings.length})</h3><ul class="warning-list">` +
-        report.warnings.map((warning) => `<li>${esc(warning)}</li>`).join("") +
+        report.warnings.map(formatValidationEntry).join("") +
         "</ul>"
       );
     }
