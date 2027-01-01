@@ -6,7 +6,9 @@ revision to prevent silent overwrites.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -31,6 +33,7 @@ from .schema import (
     new_id,
     normalize_dossier,
     normalize_index,
+    normalize_media,
     utc_now,
 )
 from .validation import validate_index
@@ -179,7 +182,7 @@ class Vault:
 
     def _ensure_layout(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for directory in (self.dossiers_dir, self.backups_dir):
+        for directory in (self.dossiers_dir, self.backups_dir, self.root / "media"):
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
                 os.chmod(directory, 0o700)
@@ -336,6 +339,7 @@ class Vault:
                 "events": len(index["events"]),
                 "sources": len(index["sources"]),
                 "dossiers": len(index["dossiers"]),
+                "media": len(index.get("media", [])),
             },
         }
 
@@ -370,6 +374,9 @@ class Vault:
 
     def list_dossiers(self) -> list[dict[str, Any]]:
         return self._load_valid_index()["dossiers"]
+
+    def list_media(self) -> list[dict[str, Any]]:
+        return self._load_valid_index().get("media", [])
 
     def get_dossier(self, dossier_id: str) -> dict[str, Any]:
         index = self._load_valid_index()
@@ -810,6 +817,202 @@ class Vault:
             "revision": saved["revision"],
             "deleted": {"type": kind, "id": item_id},
         }
+
+    @staticmethod
+    def _safe_media_filename(name: str) -> str:
+        cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).name).strip("._")
+        if not cleaned:
+            cleaned = "file"
+        return cleaned
+
+    @staticmethod
+    def _media_kind(filename: str, content_type: str) -> str:
+        if content_type.startswith("image/"):
+            return "image"
+        if content_type == "application/pdf":
+            return "pdf"
+        if content_type.startswith("audio/"):
+            return "audio"
+        if content_type.startswith("video/"):
+            return "video"
+        return "other"
+
+    def import_media(
+        self,
+        source_path: str | Path,
+        metadata: Any = None,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Copy one local media file into the vault's media/ directory."""
+        source = Path(source_path).expanduser().resolve()
+        if not source.is_file():
+            raise VaultError(f"media source file not found: {source}")
+        try:
+            data = source.read_bytes()
+        except OSError as exc:
+            raise VaultError(f"cannot read media source: {exc}") from exc
+        return self.import_media_bytes(data, source.name, metadata, expected_revision)
+
+    def import_media_bytes(
+        self,
+        data: bytes | bytearray,
+        filename: str,
+        metadata: Any = None,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Create a media record and file from bytes (used by CLI/MCP)."""
+        if not isinstance(data, (bytes, bytearray)):
+            raise VaultError("media data must be bytes")
+        payload = bytes(data)
+        if not isinstance(filename, str) or not filename.strip():
+            raise VaultError("media filename must be a non-empty string")
+        if metadata is None:
+            raw: dict[str, Any] = {}
+        elif isinstance(metadata, dict):
+            raw = dict(metadata)
+        else:
+            raise VaultError("media metadata must be an object")
+        content_type = raw.get("contentType") or (mimetypes.guess_type(filename)[0] or "")
+        raw["contentType"] = content_type
+        if not raw.get("kind"):
+            raw["kind"] = self._media_kind(filename, content_type)
+        if not raw.get("title"):
+            raw["title"] = filename
+
+        if expected_revision is not None and not _is_int(expected_revision):
+            raise VaultError("expectedRevision must be an integer")
+        with self._lock():
+            index = self.load_index()
+            current_revision = index["revision"]
+            base = (
+                expected_revision
+                if expected_revision is not None
+                else current_revision
+            )
+            if base != current_revision:
+                raise RevisionConflict(
+                    f"index revision conflict: expected {base!r}, "
+                    f"on disk {current_revision!r}"
+                )
+            try:
+                media = normalize_media(raw)
+            except SchemaError as exc:
+                raise VaultError(str(exc)) from exc
+            if not media["id"]:
+                media["id"] = new_id("m")
+            if not ID_PATTERNS["media"].match(media["id"]):
+                raise VaultError(f"invalid media id: {media['id']!r}")
+            if any(item.get("id") == media["id"] for item in index.get("media", [])):
+                raise VaultError(f"media already exists: {media['id']}")
+            safe_name = self._safe_media_filename(filename)
+            file_value = f"media/{media['id']}/{safe_name}"
+            media["file"] = file_value
+            media["contentHash"] = "sha256:" + hashlib.sha256(payload).hexdigest()
+            media["sizeBytes"] = len(payload)
+            media["contentType"] = content_type
+            now = utc_now()
+            if not media["createdAt"]:
+                media["createdAt"] = now
+            media["updatedAt"] = now
+            media_dir = self.root / "media"
+            if media_dir.is_symlink():
+                raise VaultError("media directory must not be a symlink")
+            media_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path = self.root / file_value
+            if path.exists():
+                raise VaultError(f"media file already exists: {file_value}")
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                _atomic_write_bytes(path, payload)
+                index.setdefault("media", []).append(media)
+                index["revision"] = current_revision + 1
+                index["meta"]["updatedAt"] = now
+                self._validate_for_save(index)
+                self._write_index_file(index)
+            except Exception:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+                raise
+            return {"revision": index["revision"], "media": media}
+
+    def delete_media(
+        self, media_id: str, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        """Delete a media record and its file; a backup is kept."""
+        if expected_revision is not None and not _is_int(expected_revision):
+            raise VaultError("expectedRevision must be an integer")
+        with self._lock():
+            index = self.load_index()
+            current_revision = index["revision"]
+            base = (
+                expected_revision
+                if expected_revision is not None
+                else current_revision
+            )
+            if base != current_revision:
+                raise RevisionConflict(
+                    f"index revision conflict: expected {base!r}, "
+                    f"on disk {current_revision!r}"
+                )
+            media_items = index.get("media", [])
+            media = next(
+                (item for item in media_items if item.get("id") == media_id), None
+            )
+            if media is None:
+                raise VaultError(f"media not found: {media_id}")
+            file_value = media.get("file", "")
+            if not isinstance(file_value, str) or not file_value.startswith("media/"):
+                raise VaultError(f"invalid media file: {file_value!r}")
+            path = self.root / file_value
+            media_dir = self.root / "media"
+            if media_dir.is_symlink():
+                raise VaultError("media directory must not be a symlink")
+            try:
+                resolved = path.resolve()
+                if not resolved.is_relative_to(media_dir.resolve()):
+                    raise VaultError(f"media file escapes media/: {file_value}")
+            except OSError as exc:
+                raise VaultError(f"cannot resolve media file: {exc}") from exc
+            if path.is_symlink():
+                raise VaultError("media file must not be a symlink")
+            if not path.is_file():
+                raise VaultError(f"media file not found: {file_value}")
+            try:
+                previous = path.read_bytes()
+            except OSError as exc:
+                raise VaultError(f"cannot read media file: {exc}") from exc
+            backup_dir = self.backups_dir / "media"
+            backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            suffix = path.suffix
+            destination = backup_dir / f"{media_id}.{_timestamp()}{suffix}"
+            try:
+                shutil.copy2(path, destination)
+                os.chmod(destination, 0o600)
+            except OSError as exc:
+                raise VaultError(f"cannot create media backup: {exc}") from exc
+            self._prune(backup_dir, f"{media_id}.*", 5)
+            try:
+                path.unlink()
+            except OSError as exc:
+                raise VaultError(f"cannot delete media file: {exc}") from exc
+            index["media"] = [item for item in media_items if item is not media]
+            index["revision"] = current_revision + 1
+            index["meta"]["updatedAt"] = utc_now()
+            try:
+                self._validate_for_save(index)
+                self._write_index_file(index)
+            except Exception:
+                try:
+                    _atomic_write_bytes(path, previous)
+                except OSError:
+                    pass
+                raise
+            return {
+                "revision": index["revision"],
+                "deleted": {"type": "media", "id": media_id},
+            }
 
     def import_index(
         self,

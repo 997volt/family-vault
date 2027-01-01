@@ -101,6 +101,7 @@ async function makeFixture() {
         updatedAt: "2000-01-01T00:00:00+00:00",
       },
     ],
+    media: [],
   };
   return {
     index,
@@ -276,6 +277,33 @@ test("layoutTree returns positioned nodes and paths", async () => {
   assert.ok(layout.paths.length >= 2);
   assert.ok(layout.width > core.TREE_CARD_WIDTH);
   assert.equal(core.defaultRootId(fixture.index), "p_one");
+});
+
+test("validates media metadata and media files", async () => {
+  const fixture = await makeFixture();
+  const payload = new TextEncoder().encode("media bytes");
+  const hash = await core.sha256Hex(payload);
+  fixture.index.media = [{
+    id: "m_example",
+    dossierId: "d_example",
+    personId: "p_one",
+    sourceId: "s_one",
+    title: "Synthetic media",
+    file: "media/m_example/scan.bin",
+    kind: "other",
+    description: "",
+    privacy: "private",
+    contentType: "application/octet-stream",
+    contentHash: hash,
+    sizeBytes: payload.length,
+    createdAt: "2000-01-01T00:00:00+00:00",
+    updatedAt: "2000-01-01T00:00:00+00:00",
+  }];
+  fixture.files.set("media/m_example/scan.bin", { text: "", bytes: payload });
+  fixture.hashes.set("media/m_example/scan.bin", hash);
+  const report = core.validateIndex(fixture.index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, true, JSON.stringify(report));
+  assert.ok(core.emptyIndex().media);
 });
 
 test("renders Markdown safely, including tables and citations", () => {

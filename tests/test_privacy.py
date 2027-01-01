@@ -38,6 +38,8 @@ WRITE_TOOL_NAMES = {
     "delete_dossier",
     "import_markdown",
     "import_index",
+    "import_media",
+    "delete_media",
 }
 
 

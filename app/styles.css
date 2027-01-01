@@ -1376,3 +1376,58 @@ button.small {
 .search-doc .search-item-meta {
   white-space: normal;
 }
+
+/* Phase 6 — media */
+.media-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.media-row:last-child {
+  border-bottom: 0;
+}
+
+.media-thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f5f7f6;
+  flex: 0 0 auto;
+}
+
+.media-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.media-info strong {
+  overflow-wrap: anywhere;
+}
+
+.media-info .muted {
+  overflow-wrap: anywhere;
+}
+
+.media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.media-link {
+  font-size: 12px;
+}
+
+.media-link:hover {
+  text-decoration: underline;
+}

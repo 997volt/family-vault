@@ -364,6 +364,54 @@ class McpTests(unittest.TestCase):
             self.assertEqual(vault.load_index()["meta"]["title"], "MCP imported index")
 
 
+    def test_mcp_media_import_and_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            payload = b"\x89PNG\r\n\x1a\nSYNTHETIC"
+            import base64
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "import_media",
+                        "arguments": {
+                            "filename": "mcp-scan.png",
+                            "contentBase64": base64.b64encode(payload).decode("ascii"),
+                            "data": {"kind": "image", "dossierId": "d_example"},
+                        },
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "list_media", "arguments": {}},
+                },
+            ]
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            responses = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+            by_id = {response["id"]: response for response in responses}
+            self.assertFalse(by_id[1]["result"]["isError"])
+            media = json.loads(by_id[2]["result"]["content"][0]["text"])
+            self.assertEqual(media[0]["title"], "mcp-scan.png")
+
+
 
 if __name__ == "__main__":
     unittest.main()

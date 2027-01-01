@@ -35,6 +35,8 @@ WRITE_COMMANDS = {
     "delete-dossier": "delete_dossier",
     "import-markdown": "import_markdown",
     "import-index": "import_index",
+    "import-media": "import_media",
+    "delete-media": "delete_media",
     "export-zip": "export_zip",
     "import-zip": "import_zip",
 }
@@ -136,6 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("sources", help="list sources")
     subparsers.add_parser("relationships", help="list relationships")
     subparsers.add_parser("dossiers", help="list dossier metadata")
+    subparsers.add_parser("list-media", help="list media metadata")
     document = subparsers.add_parser("document", help="show one dossier and its Markdown")
     document.add_argument("id")
     subparsers.add_parser("export-index", help="print the raw vault index JSON")
@@ -194,6 +197,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_write_arguments(import_index, data=True)
 
+    import_media = subparsers.add_parser(
+        "import-media", help="import a local media file (write)"
+    )
+    import_media.add_argument("--file", required=True, help="local media file to copy")
+    add_write_arguments(import_media, data=True, data_required=False)
+
+    delete_media = subparsers.add_parser("delete-media", help="delete a media record (write)")
+    add_write_arguments(delete_media, identifier=True)
+
     import_markdown = subparsers.add_parser(
         "import-markdown", help="import Markdown as a new dossier (write)"
     )
@@ -220,6 +232,7 @@ def _identity(result: dict[str, Any]) -> tuple[str, str]:
         ("event", "event"),
         ("source", "source"),
         ("dossier", "dossier"),
+        ("media", "media"),
     ):
         value = result.get(key)
         if isinstance(value, dict) and isinstance(value.get("id"), str):
@@ -281,6 +294,11 @@ def dispatch_write(vault: Vault, command: str, args: argparse.Namespace) -> dict
         return vault.delete_dossier(args.id, args.expected_revision)
     if command == "import-index":
         return vault.import_index(load_payload(args.data), args.expected_revision)
+    if command == "import-media":
+        metadata = load_payload(args.data) if args.data is not None else {}
+        return vault.import_media(args.file, metadata, args.expected_revision)
+    if command == "delete-media":
+        return vault.delete_media(args.id, args.expected_revision)
     if command == "import-markdown":
         metadata = load_payload(args.data) if args.data is not None else {}
         return vault.import_markdown(
@@ -361,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
             print_json(vault.list_relationships())
         elif args.command == "dossiers":
             print_json(vault.list_dossiers())
+        elif args.command == "list-media":
+            print_json(vault.list_media())
         elif args.command == "document":
             print_json(vault.get_dossier(args.id))
         elif args.command == "export-index":

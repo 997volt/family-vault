@@ -1,8 +1,8 @@
 """Safe vault ZIP export/import for the CLI.
 
-The archive contains the index and all ``dossiers/*.md`` files. Backups,
-audit logs and media are not part of the Phase 5 archive format. Import never
-overwrites a non-empty destination and is written through a temporary
+The archive contains the index, all ``dossiers/*.md`` files and all files under
+``media/``. Backups and audit logs are not part of the archive format. Import
+never overwrites a non-empty destination and is written through a temporary
 directory before validation and rename.
 """
 from __future__ import annotations
@@ -79,6 +79,22 @@ def export_vault_zip(vault: Vault, output: str | Path) -> dict[str, Any]:
     index = vault.load_index()
     if vault.dossiers_dir.is_symlink():
         raise VaultError("dossiers directory must not be a symlink")
+    media_dir = vault.root / "media"
+    if media_dir.is_symlink():
+        raise VaultError("media directory must not be a symlink")
+    media_files: list[Path] = []
+    if media_dir.exists():
+        if not media_dir.is_dir():
+            raise VaultError("media path is not a directory")
+        for path in sorted(media_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            if path.is_symlink():
+                raise VaultError(f"media file must be a regular file: {path}")
+            rel = path.relative_to(vault.root)
+            if len(rel.parts) != 3:
+                raise VaultError(f"unsupported media path: {rel}")
+            media_files.append(path)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("family-vault.json", vault.index_path.read_bytes())
@@ -86,12 +102,15 @@ def export_vault_zip(vault: Vault, output: str | Path) -> dict[str, Any]:
             if path.is_symlink() or not path.is_file():
                 raise VaultError(f"dossier file must be a regular file: {path.name}")
             archive.writestr(f"dossiers/{path.name}", path.read_bytes())
+        for path in media_files:
+            rel = path.relative_to(vault.root).as_posix()
+            archive.writestr(rel, path.read_bytes())
     _atomic_write_bytes(target, buffer.getvalue())
     return {
         "ok": True,
         "output": str(target),
         "revision": index["revision"],
-        "files": len(list(vault.dossiers_dir.glob("*.md"))) + 1,
+        "files": len(list(vault.dossiers_dir.glob("*.md"))) + len(media_files) + 1,
         "warnings": report["warnings"],
     }
 
@@ -113,14 +132,23 @@ def import_vault_zip(source: str | Path, destination: str | Path) -> dict[str, A
     if sum(1 for name in names if name == "family-vault.json") != 1:
         raise VaultError("ZIP must contain exactly one root family-vault.json")
     dossiers: dict[str, bytes] = {}
+    media: dict[str, bytes] = {}
     for name in names:
         if name == "family-vault.json":
             continue
-        if not name.startswith("dossiers/") or not name.endswith(".md"):
+        if name.startswith("dossiers/"):
+            if not name.endswith(".md"):
+                raise VaultError(f"unsupported ZIP entry: {name}")
+            if name.count("/") != 1:
+                raise VaultError(f"unsupported nested dossier entry: {name}")
+            dossiers[name] = members[name]
+        elif name.startswith("media/"):
+            parts = name.split("/")
+            if len(parts) != 3 or not parts[1] or not parts[2]:
+                raise VaultError(f"unsupported media entry: {name}")
+            media[name] = members[name]
+        else:
             raise VaultError(f"unsupported ZIP entry: {name}")
-        if name.count("/") != 1:
-            raise VaultError(f"unsupported nested dossier entry: {name}")
-        dossiers[name] = members[name]
     try:
         index = normalize_index(json.loads(members["family-vault.json"].decode("utf-8")))
     except (UnicodeDecodeError, json.JSONDecodeError, SchemaError) as exc:
@@ -135,12 +163,18 @@ def import_vault_zip(source: str | Path, destination: str | Path) -> dict[str, A
     try:
         (temporary / "dossiers").mkdir(mode=0o700)
         (temporary / "backups").mkdir(mode=0o700)
+        if media:
+            (temporary / "media").mkdir(mode=0o700)
         (temporary / "family-vault.json").write_text(
             json.dumps(index, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
         for name, data in dossiers.items():
             (temporary / name).write_bytes(data)
+        for name, data in media.items():
+            path = temporary / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         validation = validate_index(index, temporary)
         if validation["errors"]:
             raise VaultError(
@@ -160,6 +194,7 @@ def import_vault_zip(source: str | Path, destination: str | Path) -> dict[str, A
                 "events": len(index["events"]),
                 "sources": len(index["sources"]),
                 "dossiers": len(index["dossiers"]),
+                "media": len(index.get("media", [])),
             },
             "warnings": validation["warnings"],
         }

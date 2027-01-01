@@ -24,6 +24,7 @@
     "other",
   ]);
   const DOSSIER_KINDS = new Set(["biography", "research", "document", "interview", "other"]);
+  const MEDIA_KINDS = new Set(["image", "pdf", "audio", "video", "other"]);
   const PRIVACY = new Set(["private", "family", "public"]);
   const ID_PATTERNS = {
     person: /^p_[A-Za-z0-9][A-Za-z0-9_-]*$/,
@@ -31,6 +32,7 @@
     event: /^e_[A-Za-z0-9][A-Za-z0-9_-]*$/,
     source: /^s_[A-Za-z0-9][A-Za-z0-9_-]*$/,
     dossier: /^d_[A-Za-z0-9][A-Za-z0-9_-]*$/,
+    media: /^m_[A-Za-z0-9][A-Za-z0-9_-]*$/,
   };
   const HASH_RE = /^sha256:[0-9a-f]{64}$/;
   const TEXT_ENCODER = new TextEncoder();
@@ -67,6 +69,7 @@
       events: [],
       sources: [],
       dossiers: [],
+      media: [],
     };
   }
 
@@ -214,6 +217,18 @@
     return out;
   }
 
+  function normalizeMedia(value) {
+    if (!isObject(value)) throw new Error("media must be an object");
+    const out = clone(value);
+    for (const field of ["id", "dossierId", "personId", "sourceId", "title", "file", "description", "contentType", "contentHash", "createdAt", "updatedAt"]) {
+      out[field] = String(out[field] == null ? "" : out[field]);
+    }
+    out.kind = out.kind || "other";
+    out.privacy = out.privacy || "private";
+    out.sizeBytes = out.sizeBytes == null ? 0 : out.sizeBytes;
+    return out;
+  }
+
   function normalizeIndex(raw) {
     if (!isObject(raw)) throw new Error("index must be an object");
     if (raw.schema !== SCHEMA) {
@@ -233,6 +248,7 @@
       events: normalizeEventRecord,
       sources: normalizeSource,
       dossiers: normalizeDossier,
+      media: normalizeMedia,
     };
     for (const [key, normalizer] of Object.entries(normalizers)) {
       const value = out[key];
@@ -352,7 +368,7 @@
       }
     }
     const collections = {};
-    for (const key of ["people", "relationships", "events", "sources", "dossiers"]) {
+    for (const key of ["people", "relationships", "events", "sources", "dossiers", "media"]) {
       if (!Array.isArray(index[key])) {
         errors.push(`${key}: expected a list`);
         collections[key] = [];
@@ -365,6 +381,7 @@
     const relationships = collections.relationships.filter(isObject);
     const events = collections.events.filter(isObject);
     const dossiers = collections.dossiers.filter(isObject);
+    const media = collections.media.filter(isObject);
     for (const [key, collection] of Object.entries(collections)) {
       collection.forEach((item, position) => {
         if (!isObject(item)) errors.push(`${key}[${position}]: expected an object`);
@@ -376,11 +393,13 @@
     const rids = new Set();
     const eids = new Set();
     const dids = new Set();
+    const mids = new Set();
     for (const item of people) checkId(item.id, "person", "person", pids, errors);
     for (const item of relationships) checkId(item.id, "relationship", "relationship", rids, errors);
     for (const item of events) checkId(item.id, "event", "event", eids, errors);
     for (const item of sources) checkId(item.id, "source", "source", sids, errors);
     for (const item of dossiers) checkId(item.id, "dossier", "dossier", dids, errors);
+    for (const item of media) checkId(item.id, "media", "media", mids, errors);
 
     for (const source of sources) {
       const label = `source ${source.id}`;
@@ -534,6 +553,36 @@
       if (typeof dossier.updatedAt !== "string") errors.push(`${label}.updatedAt: expected a string`);
     }
 
+    for (const item of media) {
+      const label = `media ${item.id}`;
+      if (typeof item.title !== "string" || !item.title.trim()) errors.push(`${label}.title: must not be empty`);
+      if (!MEDIA_KINDS.has(item.kind)) errors.push(`${label}.kind: expected one of ${[...MEDIA_KINDS].join(", ")}`);
+      if (!PRIVACY.has(item.privacy)) errors.push(`${label}.privacy: expected one of ${[...PRIVACY].join(", ")}`);
+      for (const [field, ids] of [["dossierId", dids], ["personId", pids], ["sourceId", sids]]) {
+        const value = item[field];
+        if (typeof value !== "string") errors.push(`${label}.${field}: expected a string`);
+        else if (value && !ids.has(value)) errors.push(`${label}: unknown ${field} ${JSON.stringify(value)}`);
+      }
+      const expectedPrefix = `media/${item.id}/`;
+      if (typeof item.file !== "string" || !item.file.startsWith(expectedPrefix) || item.file.slice(expectedPrefix.length).includes("/")) {
+        errors.push(`${label}.file: expected media/<id>/<filename>`);
+      }
+      if (typeof item.file === "string" && !fileMap.has(item.file)) {
+        errors.push(`${label}: missing media file ${item.file}`);
+      }
+      if (typeof item.contentHash !== "string" || !HASH_RE.test(item.contentHash)) {
+        errors.push(`${label}.contentHash: expected sha256:<64 hex characters>`);
+      }
+      if (!isInt(item.sizeBytes) || item.sizeBytes < 0) errors.push(`${label}.sizeBytes: expected a non-negative integer`);
+      if (typeof item.contentType !== "string") errors.push(`${label}.contentType: expected a string`);
+      if (typeof item.createdAt !== "string") errors.push(`${label}.createdAt: expected a string`);
+      if (typeof item.updatedAt !== "string") errors.push(`${label}.updatedAt: expected a string`);
+      const computed = hashMap.get(item.file);
+      if (computed && computed !== item.contentHash) {
+        warnings.push(`${label}: contentHash does not match media file`);
+      }
+    }
+
     const referencedFiles = new Set();
     for (const dossier of dossiers) {
       const expectedFile = `dossiers/${dossier.id}.md`;
@@ -553,9 +602,16 @@
         warnings.push(`${dossier.id}: contentHash does not match file content`);
       }
     }
+    const referencedMedia = new Set();
+    for (const item of media) {
+      if (typeof item.file === "string") referencedMedia.add(item.file);
+    }
     for (const path of fileMap.keys()) {
       if (path.startsWith("dossiers/") && path.endsWith(".md") && !referencedFiles.has(path)) {
         warnings.push(`orphan dossier file: ${path}`);
+      }
+      if (path.startsWith("media/") && !referencedMedia.has(path)) {
+        warnings.push(`orphan media file: ${path}`);
       }
     }
 
@@ -1186,11 +1242,15 @@
     const indexText = decodeUtf8(entries.get(indexPath));
     const files = new Map();
     for (const [path, bytes] of entries) {
-      if (!path.startsWith(prefix + "dossiers/")) continue;
-      const relative = path.slice(prefix.length);
-      if (!relative.endsWith(".md")) continue;
-      const text = decodeUtf8(bytes);
-      files.set(relative, { text, bytes });
+      if (path.startsWith(prefix + "dossiers/")) {
+        const relative = path.slice(prefix.length);
+        if (!relative.endsWith(".md")) continue;
+        const text = decodeUtf8(bytes);
+        files.set(relative, { text, bytes });
+      } else if (path.startsWith(prefix + "media/")) {
+        const relative = path.slice(prefix.length);
+        files.set(relative, { text: "", bytes });
+      }
     }
     const displayName = prefix
       ? prefix.replace(/\/$/, "").split("/").pop()
@@ -1216,6 +1276,7 @@
     normalizeRelationship,
     normalizeSource,
     normalizeDossier,
+    normalizeMedia,
     normalizeIndex,
     emptyIndex,
     validateIndex,

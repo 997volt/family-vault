@@ -62,6 +62,7 @@
     zoom: 1,
     personSearch: "",
     searchQuery: "",
+    mediaUrls: new Map(),
     dirty: false,
   };
   let toastTimer = null;
@@ -91,6 +92,7 @@
     $("zipInput").addEventListener("change", openZipFile);
     $("folderInput").addEventListener("change", openFolderFiles);
     $("mdInput").addEventListener("change", importMarkdownFile);
+    $("mediaInput").addEventListener("change", importMediaFiles);
     $("btnDocBack").addEventListener("click", () => {
       state.selectedDossierId = null;
       render();
@@ -225,6 +227,25 @@
     $("folderInput").click();
   }
 
+  async function readMediaFiles(handle) {
+    const files = new Map();
+    try {
+      const mediaDirectory = await handle.getDirectoryHandle("media");
+      for await (const idEntry of mediaDirectory.values()) {
+        if (idEntry.kind !== "directory") continue;
+        for await (const fileEntry of idEntry.values()) {
+          if (fileEntry.kind !== "file") continue;
+          const file = await fileEntry.getFile();
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          files.set(`media/${idEntry.name}/${fileEntry.name}`, { text: "", bytes });
+        }
+      }
+    } catch (error) {
+      if (error.name !== "NotFoundError") throw error;
+    }
+    return files;
+  }
+
   async function loadDirectoryHandle(handle) {
     const indexHandle = await handle.getFileHandle("family-vault.json");
     const indexBytes = new Uint8Array(await (await indexHandle.getFile()).arrayBuffer());
@@ -240,6 +261,9 @@
       }
     } catch (error) {
       if (error.name !== "NotFoundError") throw error;
+    }
+    for (const [path, entry] of await readMediaFiles(handle)) {
+      files.set(path, entry);
     }
     await loadVaultData({
       indexText,
@@ -276,11 +300,15 @@
       const indexText = Core.decodeUtf8(indexBytes);
       const files = new Map();
       for (const entry of entries) {
-        if (!entry.path.startsWith(prefix + "dossiers/")) continue;
-        if (!entry.path.endsWith(".md")) continue;
-        const relative = entry.path.slice(prefix.length);
-        const bytes = new Uint8Array(await entry.file.arrayBuffer());
-        files.set(relative, { text: Core.decodeUtf8(bytes), bytes });
+        if (entry.path.startsWith(prefix + "dossiers/") && entry.path.endsWith(".md")) {
+          const relative = entry.path.slice(prefix.length);
+          const bytes = new Uint8Array(await entry.file.arrayBuffer());
+          files.set(relative, { text: Core.decodeUtf8(bytes), bytes });
+        } else if (entry.path.startsWith(prefix + "media/")) {
+          const relative = entry.path.slice(prefix.length);
+          const bytes = new Uint8Array(await entry.file.arrayBuffer());
+          files.set(relative, { text: "", bytes });
+        }
       }
       const name = prefix ? prefix.replace(/\/$/, "").split("/").pop() : "katalog";
       await loadVaultData({
@@ -361,6 +389,7 @@
       baseHashes: new Map(hashes),
       deletedFiles: new Set(),
     };
+    revokeMediaUrls();
     state.tab = "tree";
     state.selectedDossierId = null;
     state.selectedSourceId = null;
@@ -389,6 +418,7 @@
 
   function closeVault() {
     if (!confirmDiscardChanges()) return;
+    revokeMediaUrls();
     state.vault = null;
     state.dirty = false;
     state.tab = "tree";
@@ -582,6 +612,136 @@
     }
   }
 
+  function revokeMediaUrls() {
+    if (!state.mediaUrls) return;
+    for (const url of state.mediaUrls.values()) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (error) {
+        // ignore revoke errors
+      }
+    }
+    state.mediaUrls.clear();
+  }
+
+  function mediaUrl(media) {
+    const entry = state.vault && state.vault.files.get(media.file);
+    if (!entry) return "";
+    let url = state.mediaUrls.get(media.file);
+    if (!url) {
+      const blob = new Blob([entry.bytes], { type: media.contentType || "application/octet-stream" });
+      url = URL.createObjectURL(blob);
+      state.mediaUrls.set(media.file, url);
+    }
+    return url;
+  }
+
+  function inferMediaKind(file) {
+    const type = String(file.type || "").toLowerCase();
+    const name = String(file.name || "").toLowerCase();
+    if (type.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)) return "image";
+    if (type === "application/pdf" || name.endsWith(".pdf")) return "pdf";
+    if (type.startsWith("audio/")) return "audio";
+    if (type.startsWith("video/")) return "video";
+    return "other";
+  }
+
+  function safeMediaName(name) {
+    const cleaned = String(name || "file").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+/, "");
+    return cleaned || "file";
+  }
+
+  async function importMediaFiles(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    const dossierId = state.selectedDossierId;
+    if (!files.length || !state.vault || !dossierId) return;
+    if (!window.crypto || !window.crypto.subtle) {
+      window.alert("Import mediów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+      return;
+    }
+    const failures = [];
+    let imported = 0;
+    for (const file of files) {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const hash = await Core.sha256Hex(bytes);
+        const mediaId = uniqueId("m");
+        const fileName = safeMediaName(file.name);
+        const path = `media/${mediaId}/${fileName}`;
+        const now = new Date().toISOString();
+        const media = {
+          id: mediaId,
+          dossierId,
+          personId: "",
+          sourceId: "",
+          title: file.name || fileName,
+          file: path,
+          kind: inferMediaKind(file),
+          description: "",
+          privacy: "private",
+          contentType: file.type || "",
+          contentHash: hash,
+          sizeBytes: bytes.length,
+          createdAt: now,
+          updatedAt: now,
+        };
+        state.vault.index.media = state.vault.index.media || [];
+        state.vault.index.media.push(media);
+        state.vault.files.set(path, { text: "", bytes });
+        state.vault.hashes.set(path, hash);
+        imported += 1;
+      } catch (error) {
+        failures.push(`${file.name}: ${error.message}`);
+      }
+    }
+    if (imported) {
+      afterEdit();
+      toast(`Dodano ${imported} plików media. Zapisz vault, aby utrwalić zmiany.`);
+    }
+    if (failures.length) {
+      window.alert("Nie udało się dodać części mediów:\n" + failures.join("\n"));
+    }
+  }
+
+  function deleteMedia(mediaId) {
+    if (!state.vault) return;
+    const media = (state.vault.index.media || []).find((item) => item.id === mediaId);
+    if (!media) return;
+    if (!window.confirm(`Usunąć media „${media.title || media.file}”?`)) return;
+    state.vault.index.media = (state.vault.index.media || []).filter((item) => item.id !== mediaId);
+    state.vault.files.delete(media.file);
+    state.vault.hashes.delete(media.file);
+    if (state.vault.baseFiles.has(media.file)) {
+      state.vault.deletedFiles.add(media.file);
+    }
+    const url = state.mediaUrls.get(media.file);
+    if (url) {
+      URL.revokeObjectURL(url);
+      state.mediaUrls.delete(media.file);
+    }
+    afterEdit();
+  }
+
+  function renderMediaSection(dossierId) {
+    const mediaItems = (state.vault.index.media || []).filter((item) => item.dossierId === dossierId);
+    const rows = mediaItems.map((media) => {
+      const url = mediaUrl(media);
+      const preview = media.kind === "image" && url
+        ? `<img class="media-thumb" src="${esc(url)}" alt="">`
+        : "";
+      const link = url
+        ? `<a class="media-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Podgląd</a>`
+        : '<span class="muted">brak pliku</span>';
+      return `<div class="media-row">${preview}<div class="media-info"><strong>${esc(media.title || media.file)}</strong><span class="muted">${esc(media.file)} · ${esc(media.contentType || media.kind)}</span><span class="media-actions">${link}<button type="button" class="small danger" data-action="delete-media" data-media-id="${esc(media.id)}">Usuń</button></span></div></div>`;
+    }).join("");
+    return `<section class="inspector-section">
+      <h3>Media</h3>
+      ${rows || '<span class="muted">Brak mediów.</span>'}
+      <div class="inline-actions"><button type="button" class="small" data-action="add-media">Dodaj media</button></div>
+    </section>`;
+  }
+
   async function createNewVault() {
     clearStartError();
     if (typeof window.showDirectoryPicker !== "function") {
@@ -599,6 +759,7 @@
       }
       await handle.getDirectoryHandle("dossiers", { create: true });
       await handle.getDirectoryHandle("backups", { create: true });
+      await handle.getDirectoryHandle("media", { create: true });
       await writeFileToDirectory(handle, "family-vault.json", JSON.stringify(Core.emptyIndex(), null, 2) + "\n");
       await loadDirectoryHandle(handle);
       toast("Utworzono nowy vault.");
@@ -648,6 +809,12 @@
         break;
       case "delete-dossier":
         if (dataset.dossierId) deleteDossier(dataset.dossierId);
+        break;
+      case "add-media":
+        $("mediaInput").click();
+        break;
+      case "delete-media":
+        if (dataset.mediaId) deleteMedia(dataset.mediaId);
         break;
       case "new-source":
         openSourceEditor(null);
@@ -728,6 +895,20 @@
     if (state.vault.baseFiles.has(path)) {
       state.vault.deletedFiles.add(path);
     }
+    const attachedMedia = (state.vault.index.media || []).filter((item) => item.dossierId === dossierId);
+    for (const media of attachedMedia) {
+      state.vault.files.delete(media.file);
+      state.vault.hashes.delete(media.file);
+      if (state.vault.baseFiles.has(media.file)) {
+        state.vault.deletedFiles.add(media.file);
+      }
+      const url = state.mediaUrls.get(media.file);
+      if (url) {
+        URL.revokeObjectURL(url);
+        state.mediaUrls.delete(media.file);
+      }
+    }
+    state.vault.index.media = (state.vault.index.media || []).filter((item) => item.dossierId !== dossierId);
     state.selectedDossierId = null;
     afterEdit();
   }
@@ -760,6 +941,7 @@
       ...index.events.map((item) => item.id),
       ...index.sources.map((item) => item.id),
       ...index.dossiers.map((item) => item.id),
+      ...(index.media || []).map((item) => item.id),
     ]);
     let id;
     do {
@@ -1271,6 +1453,74 @@
     }
   }
 
+  function parseVaultPath(path) {
+    if (path.startsWith("dossiers/") && path.endsWith(".md")) {
+      const fileName = path.slice("dossiers/".length);
+      if (fileName && !fileName.includes("/")) {
+        return {
+          kind: "dossier",
+          id: fileName.slice(0, -".md".length),
+          parentParts: ["dossiers"],
+          fileName,
+        };
+      }
+    }
+    if (path.startsWith("media/")) {
+      const parts = path.split("/");
+      if (parts.length === 3 && parts[1] && parts[2]) {
+        return {
+          kind: "media",
+          id: parts[1],
+          parentParts: ["media", parts[1]],
+          fileName: parts[2],
+        };
+      }
+    }
+    throw new Error("Nieobsługiwana ścieżka pliku: " + path);
+  }
+
+  async function getVaultParentDirectory(root, parsed, create = true) {
+    let directory = root;
+    for (const part of parsed.parentParts) {
+      directory = await directory.getDirectoryHandle(part, { create });
+    }
+    return directory;
+  }
+
+  async function readOptionalVaultFile(root, path) {
+    const parsed = parseVaultPath(path);
+    let directory;
+    try {
+      directory = await getVaultParentDirectory(root, parsed, false);
+    } catch (error) {
+      if (error.name === "NotFoundError") return null;
+      throw error;
+    }
+    return readOptionalBytes(directory, parsed.fileName);
+  }
+
+  async function writeVaultFile(root, path, data) {
+    const parsed = parseVaultPath(path);
+    const directory = await getVaultParentDirectory(root, parsed, true);
+    await writeFileToDirectory(directory, parsed.fileName, data);
+  }
+
+  async function removeVaultFile(root, path) {
+    const parsed = parseVaultPath(path);
+    const directory = await getVaultParentDirectory(root, parsed, false);
+    await directory.removeEntry(parsed.fileName);
+  }
+
+  async function backupMedia(root, mediaId, fileName, currentBytes) {
+    const backups = await root.getDirectoryHandle("backups", { create: true });
+    const mediaBackups = await backups.getDirectoryHandle("media", { create: true });
+    const dot = fileName.lastIndexOf(".");
+    const suffix = dot >= 0 ? fileName.slice(dot) : "";
+    const name = `${mediaId}.${timestampToken()}${suffix}`;
+    await writeFileToDirectory(mediaBackups, name, currentBytes);
+    await pruneDirectory(mediaBackups, `${mediaId}.`, suffix, 5);
+  }
+
   function timestampToken() {
     return `${new Date().toISOString().replace(/[-:.]/g, "")}-${Math.random().toString(36).slice(2, 8)}`;
   }
@@ -1327,55 +1577,44 @@
     const report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
     if (!report.ok) throw new Error("Baza nie przechodzi walidacji: " + (report.errors[0] || "błąd"));
 
-    const dossiersDirectory = await root.getDirectoryHandle("dossiers");
     const changes = [];
     for (const [path, entry] of state.vault.files) {
-      const baseText = state.vault.baseFiles.get(path);
-      if (baseText === entry.text) continue;
-      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) {
-        throw new Error("Nieobsługiwana ścieżka pliku: " + path);
-      }
-      const fileName = path.slice("dossiers/".length);
-      if (!/^[^/]+\.md$/.test(fileName)) {
-        throw new Error("Niebezpieczna nazwa pliku: " + fileName);
-      }
-      const current = await readOptionalBytes(dossiersDirectory, fileName);
-      if (baseText === undefined) {
-        if (current !== null) throw new Error(`Konflikt: plik ${fileName} już istnieje w katalogu dossiers/.`);
-        changes.push({ path, fileName, entry, isNew: true, old: null });
+      const parsed = parseVaultPath(path);
+      const baseHash = state.vault.baseHashes.get(path);
+      if (parsed.kind === "dossier") {
+        const baseText = state.vault.baseFiles.get(path);
+        if (baseText === entry.text) continue;
       } else {
-        if (current === null) throw new Error(`Brak pliku ${fileName} w katalogu dossiers/.`);
-        const baseHash = state.vault.baseHashes.get(path);
-        if (!baseHash) throw new Error("Brak sumy kontrolnej pliku do wykrycia konfliktu.");
+        const currentHash = state.vault.hashes.get(path);
+        if (baseHash && currentHash && baseHash === currentHash) continue;
+      }
+      const current = await readOptionalVaultFile(root, path);
+      if (baseHash === undefined) {
+        if (current !== null) throw new Error(`Konflikt: plik ${path} już istnieje.`);
+        changes.push({ path, parsed, entry, isNew: true, old: null });
+      } else {
+        if (current === null) throw new Error(`Brak pliku ${path}.`);
         const actualHash = await Core.sha256Hex(current);
         if (actualHash !== baseHash) {
-          throw new Error(`Konflikt: plik ${fileName} został zmieniony poza aplikacją.`);
+          throw new Error(`Konflikt: plik ${path} został zmieniony poza aplikacją.`);
         }
-        changes.push({ path, fileName, entry, isNew: false, old: current });
+        changes.push({ path, parsed, entry, isNew: false, old: current });
       }
     }
 
     const deletions = [];
     for (const path of state.vault.deletedFiles) {
       if (!state.vault.baseFiles.has(path)) continue;
-      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) {
-        throw new Error("Nieobsługiwana ścieżka usuwania: " + path);
-      }
-      const fileName = path.slice("dossiers/".length);
-      if (!/^[^/]+\.md$/.test(fileName)) {
-        throw new Error("Niebezpieczna nazwa usuwania: " + fileName);
-      }
-      const current = await readOptionalBytes(dossiersDirectory, fileName);
-      if (current === null) throw new Error(`Brak pliku ${fileName} do usunięcia.`);
+      const parsed = parseVaultPath(path);
       const baseHash = state.vault.baseHashes.get(path);
-      if (!baseHash) throw new Error("Brak sumy kontrolnej pliku do usunięcia.");
+      if (!baseHash) throw new Error("Brak sumy kontrolnej usuwanego pliku: " + path);
+      const current = await readOptionalVaultFile(root, path);
+      if (current === null) throw new Error(`Brak pliku ${path} do usunięcia.`);
       const actualHash = await Core.sha256Hex(current);
       if (actualHash !== baseHash) {
-        throw new Error(`Konflikt: plik ${fileName} został zmieniony poza aplikacją.`);
+        throw new Error(`Konflikt: plik ${path} został zmieniony poza aplikacją.`);
       }
-      const oldMetadata = currentIndex.dossiers.find((dossier) => dossier.file === path);
-      if (!oldMetadata) throw new Error("Brak metadanych usuwanego dokumentu: " + path);
-      deletions.push({ path, fileName, old: current, dossierId: oldMetadata.id });
+      deletions.push({ path, parsed, old: current });
     }
 
     const updatedAt = new Date().toISOString();
@@ -1383,14 +1622,19 @@
     newIndex.revision = state.vault.index.revision + 1;
     newIndex.meta.updatedAt = updatedAt;
     for (const change of changes) {
-      const metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
-      if (!metadata) throw new Error("Brak metadanych dokumentu dla " + change.path);
       const bytes = change.entry.bytes || new TextEncoder().encode(change.entry.text);
       let hash = state.vault.hashes.get(change.path);
       if (!hash) {
         hash = await Core.sha256Hex(bytes);
         state.vault.hashes.set(change.path, hash);
       }
+      let metadata;
+      if (change.parsed.kind === "dossier") {
+        metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
+      } else {
+        metadata = (newIndex.media || []).find((item) => item.file === change.path);
+      }
+      if (!metadata) throw new Error("Brak metadanych pliku dla " + change.path);
       metadata.contentHash = hash;
       metadata.sizeBytes = bytes.length;
       metadata.updatedAt = updatedAt;
@@ -1401,41 +1645,48 @@
     await backupIndex(root, currentBytes);
     for (const change of changes) {
       if (!change.old) continue;
-      const metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
-      await backupDossier(root, metadata.id, change.old);
+      if (change.parsed.kind === "dossier") {
+        await backupDossier(root, change.parsed.id, change.old);
+      } else {
+        await backupMedia(root, change.parsed.id, change.parsed.fileName, change.old);
+      }
     }
     for (const deletion of deletions) {
-      await backupDossier(root, deletion.dossierId, deletion.old);
+      if (deletion.parsed.kind === "dossier") {
+        await backupDossier(root, deletion.parsed.id, deletion.old);
+      } else {
+        await backupMedia(root, deletion.parsed.id, deletion.parsed.fileName, deletion.old);
+      }
     }
 
     const written = [];
     const removed = [];
     try {
       for (const change of changes) {
-        await writeFileToDirectory(
-          dossiersDirectory,
-          change.fileName,
+        await writeVaultFile(
+          root,
+          change.path,
           change.entry.bytes || new TextEncoder().encode(change.entry.text)
         );
         written.push(change);
       }
       for (const deletion of deletions) {
-        await dossiersDirectory.removeEntry(deletion.fileName);
+        await removeVaultFile(root, deletion.path);
         removed.push(deletion);
       }
       await writeFileToDirectory(root, "family-vault.json", JSON.stringify(newIndex, null, 2) + "\n");
     } catch (error) {
       for (const deletion of removed.reverse()) {
         try {
-          await writeFileToDirectory(dossiersDirectory, deletion.fileName, deletion.old);
+          await writeVaultFile(root, deletion.path, deletion.old);
         } catch (rollbackError) {
           console.error("Nie udało się przywrócić usuniętego pliku", rollbackError);
         }
       }
       for (const change of written.reverse()) {
         try {
-          if (change.isNew) await dossiersDirectory.removeEntry(change.fileName);
-          else if (change.old) await writeFileToDirectory(dossiersDirectory, change.fileName, change.old);
+          if (change.isNew) await removeVaultFile(root, change.path);
+          else if (change.old) await writeVaultFile(root, change.path, change.old);
         } catch (rollbackError) {
           console.error("Nie udało się cofnąć zapisu pliku", rollbackError);
         }
@@ -1499,7 +1750,6 @@
     const entries = new Map();
     entries.set("family-vault.json", encoder.encode(JSON.stringify(newIndex, null, 2) + "\n"));
     for (const [path, entry] of state.vault.files) {
-      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) continue;
       entries.set(path, entry.bytes || encoder.encode(entry.text));
     }
     const archive = Core.writeZip(entries);
@@ -1551,7 +1801,8 @@
       : `<div class="empty"><strong>Brak osób</strong>Zmień frazę wyszukiwania.</div>`;
     $("stats").textContent =
       `${index.people.length} osób · ${index.relationships.length} relacji · ` +
-      `${index.events.length} wydarzeń · ${index.sources.length} źródeł · ${index.dossiers.length} dokumentów`;
+      `${index.events.length} wydarzeń · ${index.sources.length} źródeł · ` +
+      `${index.dossiers.length} dokumentów · ${(index.media || []).length} mediów`;
   }
 
   function renderToolbar() {
@@ -2031,6 +2282,7 @@
       ${tags}
       <section class="inspector-section"><h3>Osoby</h3>${subjects}</section>
       <section class="inspector-section"><h3>Źródła</h3>${sources}</section>
+      ${renderMediaSection(dossier.id)}
       <section class="inspector-section">
         <h3>Plik</h3>
         <p class="muted">${esc(dossier.file)}</p>

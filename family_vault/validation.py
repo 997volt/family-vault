@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as _datetime
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from .schema import (
     EVENT_TYPES,
     HASH_RE,
     ID_PATTERNS,
+    MEDIA_KINDS,
     PARENT_QUALIFIER,
     PRIVACY,
     SEX,
@@ -206,6 +208,112 @@ def _check_files(
             warnings.append(f"orphan dossier file: {relative}")
 
 
+def _check_media_record(
+    media: dict[str, Any],
+    label: str,
+    person_ids: set[str],
+    source_ids: set[str],
+    dossier_ids: set[str],
+    errors: list[str],
+) -> None:
+    _check_string(media.get("title"), f"{label}.title", errors, required=True)
+    _check_enum(media.get("kind"), MEDIA_KINDS, f"{label}.kind", errors)
+    _check_string(media.get("description"), f"{label}.description", errors)
+    _check_enum(media.get("privacy"), PRIVACY, f"{label}.privacy", errors)
+    for field, allowed in (
+        ("dossierId", dossier_ids),
+        ("personId", person_ids),
+        ("sourceId", source_ids),
+    ):
+        value = media.get(field, "")
+        if value not in ("", None) and value not in allowed:
+            errors.append(f"{label}.{field}: unknown reference {value!r}")
+    file_value = media.get("file")
+    _check_string(file_value, f"{label}.file", errors, required=True)
+    if isinstance(file_value, str):
+        parts = file_value.split("/")
+        if (
+            len(parts) != 3
+            or parts[0] != "media"
+            or parts[1] != media.get("id")
+            or not parts[2]
+            or parts[2] in (".", "..")
+            or "\\" in file_value
+        ):
+            errors.append(
+                f"{label}.file: expected media/<id>/<filename>"
+            )
+    content_hash_value = media.get("contentHash")
+    if not isinstance(content_hash_value, str) or not HASH_RE.match(content_hash_value):
+        errors.append(f"{label}.contentHash: expected sha256:<64 hex characters>")
+    size = media.get("sizeBytes")
+    if not _is_int(size) or size < 0:
+        errors.append(f"{label}.sizeBytes: expected a non-negative integer")
+    _check_string(media.get("contentType"), f"{label}.contentType", errors)
+    _check_string(media.get("createdAt"), f"{label}.createdAt", errors)
+    _check_string(media.get("updatedAt"), f"{label}.updatedAt", errors)
+
+
+def _check_media_files(
+    media: list[dict[str, Any]],
+    vault_root: Path,
+    errors: list[str],
+    warnings: list[str],
+) -> None:
+    media_dir = vault_root / "media"
+    if media_dir.is_symlink():
+        errors.append("media directory must not be a symlink")
+        return
+    if media_dir.exists() and not media_dir.is_dir():
+        errors.append("media path is not a directory")
+        return
+    referenced: set[str] = set()
+    for item in media:
+        file_value = item.get("file")
+        if not isinstance(file_value, str):
+            continue
+        parts = file_value.split("/")
+        if len(parts) != 3 or parts[0] != "media":
+            continue
+        referenced.add(file_value)
+        path = vault_root / file_value
+        if path.is_symlink():
+            errors.append(f"{item.get('id')}: media file must not be a symlink")
+            continue
+        try:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(media_dir.resolve()):
+                errors.append(f"{item.get('id')}: media file escapes media/")
+                continue
+        except OSError as exc:
+            errors.append(f"{item.get('id')}: cannot resolve media file: {exc}")
+            continue
+        if not path.is_file():
+            errors.append(f"{item.get('id')}: missing media file {file_value}")
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            errors.append(f"{item.get('id')}: cannot read media file: {exc}")
+            continue
+        if item.get("sizeBytes") != len(data):
+            warnings.append(f"{item.get('id')}: sizeBytes does not match media file")
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        if item.get("contentHash") != digest:
+            warnings.append(f"{item.get('id')}: contentHash does not match media file")
+    if media_dir.exists() and media_dir.is_dir():
+        try:
+            files = sorted(media_dir.rglob("*"))
+        except OSError:
+            files = []
+        for path in files:
+            if not path.is_file() or path.is_symlink():
+                continue
+            relative = path.relative_to(vault_root).as_posix()
+            if relative not in referenced:
+                warnings.append(f"orphan media file: {relative}")
+
+
 def validate_index(
     index: dict[str, Any],
     vault_root: str | Path | None = None,
@@ -237,7 +345,7 @@ def validate_index(
                 errors.append(f"meta.{field}: expected a string")
 
     collections: dict[str, list[Any]] = {}
-    for key in ("people", "relationships", "events", "sources", "dossiers"):
+    for key in ("people", "relationships", "events", "sources", "dossiers", "media"):
         value = index.get(key)
         if not isinstance(value, list):
             errors.append(f"{key}: expected a list")
@@ -250,12 +358,14 @@ def validate_index(
     relationships = [item for item in collections["relationships"] if isinstance(item, dict)]
     events = [item for item in collections["events"] if isinstance(item, dict)]
     dossiers = [item for item in collections["dossiers"] if isinstance(item, dict)]
+    media = [item for item in collections["media"] if isinstance(item, dict)]
     for key, collection in (
         ("people", collections["people"]),
         ("relationships", collections["relationships"]),
         ("events", collections["events"]),
         ("sources", collections["sources"]),
         ("dossiers", collections["dossiers"]),
+        ("media", collections["media"]),
     ):
         for position, item in enumerate(collection):
             if not isinstance(item, dict):
@@ -266,6 +376,7 @@ def validate_index(
     rids: set[str] = set()
     eids: set[str] = set()
     dids: set[str] = set()
+    mids: set[str] = set()
     for item in people:
         _check_id(item.get("id"), "person", "person", pids, errors)
     for item in relationships:
@@ -276,6 +387,8 @@ def validate_index(
         _check_id(item.get("id"), "source", "source", sids, errors)
     for item in dossiers:
         _check_id(item.get("id"), "dossier", "dossier", dids, errors)
+    for item in media:
+        _check_id(item.get("id"), "media", "media", mids, errors)
 
     for source in sources:
         label = f"source {source.get('id')}"
@@ -411,7 +524,13 @@ def validate_index(
         _check_string(dossier.get("createdAt"), f"{label}.createdAt", errors)
         _check_string(dossier.get("updatedAt"), f"{label}.updatedAt", errors)
 
+    for item in media:
+        label = f"media {item.get('id')}"
+        _check_media_record(item, label, pids, sids, dids, errors)
+
     if vault_root is not None:
-        _check_files(dossiers, Path(vault_root), errors, warnings)
+        root = Path(vault_root)
+        _check_files(dossiers, root, errors, warnings)
+        _check_media_files(media, root, errors, warnings)
 
     return {"ok": not errors, "errors": errors, "warnings": warnings}

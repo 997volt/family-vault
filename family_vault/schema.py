@@ -32,6 +32,7 @@ EVENT_TYPES = frozenset({
     "other",
 })
 DOSSIER_KINDS = frozenset({"biography", "research", "document", "interview", "other"})
+MEDIA_KINDS = frozenset({"image", "pdf", "audio", "video", "other"})
 PRIVACY = frozenset({"private", "family", "public"})
 
 ID_PATTERNS = {
@@ -40,9 +41,10 @@ ID_PATTERNS = {
     "event": re.compile(r"^e_[A-Za-z0-9][A-Za-z0-9_-]*$"),
     "source": re.compile(r"^s_[A-Za-z0-9][A-Za-z0-9_-]*$"),
     "dossier": re.compile(r"^d_[A-Za-z0-9][A-Za-z0-9_-]*$"),
+    "media": re.compile(r"^m_[A-Za-z0-9][A-Za-z0-9_-]*$"),
 }
 HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-TOP_LEVEL_LISTS = ("people", "relationships", "events", "sources", "dossiers")
+TOP_LEVEL_LISTS = ("people", "relationships", "events", "sources", "dossiers", "media")
 META_FIELDS = ("title", "description", "createdAt", "updatedAt")
 
 
@@ -86,6 +88,7 @@ def empty_index() -> dict[str, Any]:
         "events": [],
         "sources": [],
         "dossiers": [],
+        "media": [],
     }
 
 
@@ -234,6 +237,28 @@ def normalize_dossier(value: Any) -> dict[str, Any]:
     return out
 
 
+def normalize_media(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise SchemaError("media must be an object")
+    out = copy.deepcopy(value)
+    out["id"] = str(out.get("id") or "")
+    out["dossierId"] = str(out.get("dossierId") or "")
+    out["personId"] = str(out.get("personId") or "")
+    out["sourceId"] = str(out.get("sourceId") or "")
+    out["title"] = str(out.get("title") or "")
+    out["file"] = str(out.get("file") or "")
+    out["kind"] = out.get("kind") or "other"
+    out["description"] = str(out.get("description") or "")
+    out["privacy"] = out.get("privacy") or "private"
+    out["contentType"] = str(out.get("contentType") or "")
+    out["contentHash"] = str(out.get("contentHash") or "")
+    size = out.get("sizeBytes")
+    out["sizeBytes"] = 0 if size is None else size
+    out["createdAt"] = str(out.get("createdAt") or "")
+    out["updatedAt"] = str(out.get("updatedAt") or "")
+    return out
+
+
 def normalize_index(raw: Any) -> dict[str, Any]:
     """Return a normalized deep copy of a version-2 index.
 
@@ -267,6 +292,7 @@ def normalize_index(raw: Any) -> dict[str, Any]:
         "events": normalize_event_record,
         "sources": normalize_source,
         "dossiers": normalize_dossier,
+        "media": normalize_media,
     }
     for key, normalizer in normalizers.items():
         value = out.get(key)

@@ -6,6 +6,8 @@ process is started with ``--allow-write``. No network access is used.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import json
 import sys
 from typing import Any, TextIO
@@ -67,6 +69,11 @@ READ_TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_dossiers",
         "description": "List dossier metadata without Markdown content.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_media",
+        "description": "List media metadata without binary content.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -177,6 +184,22 @@ WRITE_TOOLS: list[dict[str, Any]] = [
         "import_index",
         "Replace the vault index from a JSON object; referenced files must exist.",
     ),
+    {
+        "name": "import_media",
+        "description": "Import base64-encoded media bytes as a new media record.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "data": {"type": "object"},
+                "filename": {"type": "string"},
+                "contentBase64": {"type": "string"},
+                "expectedRevision": {"type": "integer"},
+            },
+            "required": ["filename", "contentBase64"],
+            "additionalProperties": False,
+        },
+    },
+    _write_tool("delete_media", "Delete a media record and file (backup is kept).", identifier=True, data=False),
     _write_tool(
         "import_markdown",
         "Import Markdown as a new dossier; content is required and title falls back to the first H1.",
@@ -200,6 +223,7 @@ def _identity(result: dict[str, Any]) -> tuple[str, str]:
         ("event", "event"),
         ("source", "source"),
         ("dossier", "dossier"),
+        ("media", "media"),
     ):
         value = result.get(key)
         if isinstance(value, dict) and isinstance(value.get("id"), str):
@@ -239,6 +263,8 @@ def call_tool(
             return vault.list_sources()
         if name == "list_dossiers":
             return vault.list_dossiers()
+        if name == "list_media":
+            return vault.list_media()
         if name == "get_dossier":
             return vault.get_dossier(str(arguments.get("id", "")))
         if name == "search_dossiers":
@@ -309,6 +335,21 @@ def call_tool(
         result = vault.delete_dossier(str(arguments.get("id", "")), expected)
     elif name == "import_index":
         result = vault.import_index(data, expected)
+    elif name == "import_media":
+        filename = arguments.get("filename")
+        encoded = arguments.get("contentBase64")
+        if not isinstance(filename, str) or not filename.strip():
+            raise VaultError("filename must be a non-empty string")
+        if not isinstance(encoded, str):
+            raise VaultError("contentBase64 must be a string")
+        try:
+            payload = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise VaultError("contentBase64 is not valid base64") from exc
+        metadata = data if data is not None else {}
+        result = vault.import_media_bytes(payload, filename, metadata, expected)
+    elif name == "delete_media":
+        result = vault.delete_media(str(arguments.get("id", "")), expected)
     elif name == "import_markdown":
         content = arguments.get("content")
         if not isinstance(content, str):

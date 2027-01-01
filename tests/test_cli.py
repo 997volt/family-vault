@@ -353,6 +353,33 @@ class CliTests(unittest.TestCase):
             self.assertEqual(vault.load_index()["meta"]["title"], "Imported via CLI")
 
 
+    def test_media_cli_import_list_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            source = root / "scan.png"
+            source.write_bytes(b"\x89PNG\r\n\x1a\nSYNTHETIC")
+            imported = run_cli(
+                vault.root,
+                "--allow-write",
+                "import-media",
+                "--file",
+                str(source),
+                "--data",
+                '{"dossierId":"d_example","title":"CLI scan","kind":"image"}',
+            )
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            media_id = json.loads(imported.stdout)["media"]["id"]
+            listed = run_cli(vault.root, "list-media")
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertEqual(json.loads(listed.stdout)[0]["id"], media_id)
+            deleted = run_cli(
+                vault.root, "--allow-write", "delete-media", "--id", media_id
+            )
+            self.assertEqual(deleted.returncode, 0, deleted.stderr)
+            self.assertEqual(vault.list_media(), [])
+
+
 
 if __name__ == "__main__":
     unittest.main()
