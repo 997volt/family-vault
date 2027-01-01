@@ -297,6 +297,10 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  function plural(count, one, few, many) {
+    return Core.polishPlural(count, one, few, many);
+  }
+
   function confirmDiscardChanges() {
     if (!state.vault || !state.dirty) return true;
     return window.confirm("Masz niezapisane zmiany. Odrzucić je i kontynuować?");
@@ -566,7 +570,7 @@
     if (!hashAvailable) {
       report.warnings.push("Weryfikacja SHA-256 jest niedostępna w tej przeglądarce.");
     } else if (hashFailures) {
-      report.warnings.push(`Nie udało się policzyć SHA-256 dla ${hashFailures} plików.`);
+      report.warnings.push(`Nie udało się policzyć SHA-256 dla ${hashFailures} ${plural(hashFailures, "pliku", "plików", "plików")}.`);
     }
     const maps = buildMaps(index);
     state.vault = {
@@ -911,7 +915,10 @@
     }
     if (imported) {
       afterEdit();
-      toast(`Dodano ${imported} plików media. Zapisz vault, aby utrwalić zmiany.`);
+      const persistenceHint = state.vault.handle
+        ? "Zapisz vault, aby utrwalić zmiany."
+        : "Wyeksportuj ZIP, aby utrwalić zmiany.";
+      toast(`Dodano ${imported} ${plural(imported, "plik", "pliki", "plików")} do sekcji media. ${persistenceHint}`);
     }
     if (failures.length) {
       showReportDialog(
@@ -1033,7 +1040,7 @@
         </div>
       </article>`;
     }).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} pytań</span>${newButton}</div><div class="research-list">${cards}</div></div>`;
+    return `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} ${plural(items.length, "pytanie", "pytania", "pytań")}</span>${newButton}</div><div class="research-list">${cards}</div></div>`;
   }
 
   function formatBytes(bytes) {
@@ -1059,7 +1066,7 @@
       </div>
       <button type="button" class="small" data-action="restore-history" data-history-path="${esc(entry.path)}">Przywróć</button>
     </article>`).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Historia</h2><span class="muted">${entries.length} kopii</span>
+    return `<div class="panel"><div class="panel-head"><h2>Historia</h2><span class="muted">${entries.length} ${plural(entries.length, "kopia", "kopie", "kopii")}</span>
       <button type="button" class="small" data-action="download-backup-package">Pobierz paczkę kopii</button></div>
       <p class="field-note">Przywrócenie pokazuje podgląd zmian i działa na pamięci sesji; zapiszesz je przyciskiem Zapisz. Indeks dopasowuje też wersje dokumentów i mediów z kopii, jeśli są dostępne. Bieżąca wersja trafi do kopii przy następnym zapisie.</p>
       <div class="history-list">${rows}</div></div>`;
@@ -1276,7 +1283,7 @@
       }
       const archive = Core.writeZip(archiveEntries);
       downloadBytes(archive, "family-vault-backups.zip");
-      toast(`Pobrano paczkę ${entries.length} kopii.`);
+      toast(`Pobrano paczkę kopii zapasowych (${entries.length}).`);
     } catch (error) {
       toast("Nie udało się pobrać paczki kopii: " + error.message);
     }
@@ -1475,7 +1482,7 @@
     return {
       imported: parsed.people.length + (index.relationships.length - beforeRelationships),
       skipped,
-      summary: `${parsed.people.length} osób, ${index.relationships.length - beforeRelationships} relacji`,
+      summary: `${parsed.people.length} ${plural(parsed.people.length, "osoba", "osoby", "osób")}, ${index.relationships.length - beforeRelationships} ${plural(index.relationships.length - beforeRelationships, "relacja", "relacje", "relacji")}`,
     };
   }
 
@@ -3027,9 +3034,12 @@
         </button>`).join("") + more
       : `<div class="empty"><strong>Brak osób</strong>Zmień frazę wyszukiwania.</div>`;
     $("stats").textContent =
-      `${index.people.length} osób · ${index.relationships.length} relacji · ` +
-      `${index.events.length} wydarzeń · ${index.sources.length} źródeł · ` +
-      `${index.dossiers.length} dokumentów · ${(index.media || []).length} mediów`;
+      `${index.people.length} ${plural(index.people.length, "osoba", "osoby", "osób")} · ` +
+      `${index.relationships.length} ${plural(index.relationships.length, "relacja", "relacje", "relacji")} · ` +
+      `${index.events.length} ${plural(index.events.length, "wydarzenie", "wydarzenia", "wydarzeń")} · ` +
+      `${index.sources.length} ${plural(index.sources.length, "źródło", "źródła", "źródeł")} · ` +
+      `${index.dossiers.length} ${plural(index.dossiers.length, "dokument", "dokumenty", "dokumentów")} · ` +
+      `${(index.media || []).length} ${plural((index.media || []).length, "medium", "media", "mediów")}`;
   }
 
   function renderToolbar() {
@@ -3070,12 +3080,14 @@
     if (report.errors.length) {
       banner.className = "banner error";
       banner.textContent =
-        `Walidacja: ${report.errors.length} błędów i ${report.warnings.length} ostrzeżeń. ` +
+        `Walidacja: ${report.errors.length} ${plural(report.errors.length, "błąd", "błędy", "błędów")} i ` +
+        `${report.warnings.length} ${plural(report.warnings.length, "ostrzeżenie", "ostrzeżenia", "ostrzeżeń")}. ` +
         "Szczegóły w zakładce Walidacja.";
     } else if (report.warnings.length) {
       banner.className = "banner warning";
       banner.textContent =
-        `Walidacja: ${report.warnings.length} ostrzeżeń. Szczegóły w zakładce Walidacja.`;
+        `Walidacja: ${report.warnings.length} ${plural(report.warnings.length, "ostrzeżenie", "ostrzeżenia", "ostrzeżeń")}. ` +
+        "Szczegóły w zakładce Walidacja.";
     } else {
       banner.className = "banner hidden";
       banner.textContent = "";
@@ -3191,7 +3203,7 @@
       const more = dossiers.length > visible.length
         ? `<button type="button" class="small more-button" data-action="show-more-documents">Pokaż więcej dokumentów (${dossiers.length - visible.length})</button>`
         : "";
-      return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2><span class="muted">${dossiers.length} dokumentów</span>${newDossierButton}</div><div class="doc-list">${items}${more}</div></div>`;
+      return `<div class="panel"><div class="panel-head"><h2>Dokumenty</h2><span class="muted">${dossiers.length} ${plural(dossiers.length, "dokument", "dokumenty", "dokumentów")}</span>${newDossierButton}</div><div class="doc-list">${items}${more}</div></div>`;
     }
     const dossier = maps.dossiers.get(state.selectedDossierId);
     if (!dossier) {
@@ -3236,7 +3248,7 @@
         <span class="source-title">${esc(source.title || "(bez tytułu)")}</span>
         <span class="source-meta">${esc([source.author, source.date].filter(Boolean).join(" · ") || "brak autora i daty")}</span>
       </button>`).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} źródeł</span>${newSourceButton}</div><div class="source-list">${items}</div></div>`;
+    return `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} ${plural(sources.length, "źródło", "źródła", "źródeł")}</span>${newSourceButton}</div><div class="source-list">${items}</div></div>`;
   }
 
   function renderSearchResults(query) {
@@ -3310,7 +3322,7 @@
     if (truncated) {
       sections.push(`<div class="inline-actions"><button type="button" class="small" data-action="show-more-search">Pokaż więcej wyników (${state.searchLimit + 100} na grupę)</button></div>`);
     }
-    return `<div class="search-summary muted">Znaleziono ${total} wyników.</div>${sections.join("")}`;
+    return `<div class="search-summary muted">Znaleziono ${total} ${plural(total, "wynik", "wyniki", "wyników")}.</div>${sections.join("")}`;
   }
 
   function renderSearchView() {

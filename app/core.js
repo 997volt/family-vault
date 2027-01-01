@@ -86,6 +86,15 @@
     }[char]));
   }
 
+  function polishPlural(count, one, few, many) {
+    const n = Math.abs(Number(count) || 0);
+    if (n === 1) return one;
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+    return many;
+  }
+
   function stringList(value) {
     if (value === null || value === undefined) return [];
     if (typeof value === "string") {
@@ -1811,6 +1820,7 @@
     normalizeIndex,
     emptyIndex,
     validateIndex,
+    polishPlural,
     formatDate,
     lifeDates,
     formatEventDate,

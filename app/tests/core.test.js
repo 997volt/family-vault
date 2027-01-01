@@ -195,6 +195,17 @@ test("rejects an unsupported schema", () => {
   assert.throws(() => core.normalizeIndex({ schema: "family-vault/999" }), /unsupported schema/);
 });
 
+test("pluralizes Polish counts", () => {
+  const forms = ["plik", "pliki", "plików"];
+  assert.equal(core.polishPlural(0, ...forms), "plików");
+  assert.equal(core.polishPlural(1, ...forms), "plik");
+  assert.equal(core.polishPlural(2, ...forms), "pliki");
+  assert.equal(core.polishPlural(4, ...forms), "pliki");
+  assert.equal(core.polishPlural(5, ...forms), "plików");
+  assert.equal(core.polishPlural(12, ...forms), "plików");
+  assert.equal(core.polishPlural(22, ...forms), "pliki");
+});
+
 test("validates a synthetic variant B fixture", async () => {
   const fixture = await makeFixture();
   const report = core.validateIndex(fixture.index, fixture.files, fixture.hashes);
