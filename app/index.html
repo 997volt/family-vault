@@ -37,6 +37,7 @@
         <button id="btnStartDir" class="primary" type="button">Otwórz katalog vaulta</button>
         <button id="btnStartZip" type="button">Otwórz ZIP</button>
         <button id="btnStartFolder" type="button">Wybierz katalog (fallback)</button>
+        <button id="btnNewVault" type="button">Nowy vault</button>
       </div>
       <ul class="hints">
         <li>Chrome/Edge: odczyt i zapis katalogu przez File System Access API.</li>
@@ -83,7 +84,7 @@
     <aside id="inspector" class="inspector" aria-live="polite"></aside>
   </div>
 
-  <input id="mdInput" type="file" accept=".md,text/markdown" hidden>
+  <input id="mdInput" type="file" accept=".md,text/markdown" multiple hidden>
 
   <dialog id="editorDialog" class="editor-dialog" aria-label="Edytor"></dialog>
 

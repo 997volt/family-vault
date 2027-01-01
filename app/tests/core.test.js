@@ -168,6 +168,15 @@ function buildZip(entries) {
   return Buffer.concat([...chunks, centralBytes, end]);
 }
 
+test("emptyIndex creates an empty v2 index", () => {
+  const index = core.emptyIndex();
+  assert.equal(index.schema, core.SCHEMA);
+  assert.equal(index.revision, 0);
+  assert.deepEqual(index.people, []);
+  assert.deepEqual(index.dossiers, []);
+  assert.ok(index.meta.createdAt);
+});
+
 test("normalizes a valid index and fills optional defaults", () => {
   const result = core.normalizeIndex({
     schema: core.SCHEMA,

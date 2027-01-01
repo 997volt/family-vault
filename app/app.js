@@ -84,6 +84,7 @@
     $("btnOpenZip").addEventListener("click", openZipPicker);
     $("btnStartZip").addEventListener("click", openZipPicker);
     $("btnStartFolder").addEventListener("click", openFolderPicker);
+    $("btnNewVault").addEventListener("click", createNewVault);
     $("btnSave").addEventListener("click", saveVault);
     $("btnNewPerson").addEventListener("click", () => openPersonEditor(null));
     $("btnClose").addEventListener("click", closeVault);
@@ -358,6 +359,7 @@
       baseIndex: clone(index),
       baseFiles: new Map([...files].map(([path, entry]) => [path, entry.text])),
       baseHashes: new Map(hashes),
+      deletedFiles: new Set(),
     };
     state.tab = "tree";
     state.selectedDossierId = null;
@@ -489,16 +491,120 @@
     return match ? match[1].trim() : "";
   }
 
+  function showReportDialog(title, body) {
+    openEditor(`<div class="dialog-card">
+      <div class="dialog-head"><h2>${esc(title)}</h2><button type="button" class="icon-button" data-dialog-cancel aria-label="Zamknij">×</button></div>
+      <div class="dialog-body">${body}</div>
+      <div class="dialog-actions"><button type="button" class="primary" data-dialog-cancel>Zamknij</button></div>
+    </div>`);
+  }
+
+  function showImportReport(report) {
+    const imported = report.imported.length
+      ? `<h3>Zaimportowano (${report.imported.length})</h3><ul>${report.imported.map((item) =>
+          `<li>${esc(item.title)} <span class="muted">· ${esc(item.file)}</span></li>`
+        ).join("")}</ul>`
+      : "";
+    const failed = report.failed.length
+      ? `<h3>Błędy (${report.failed.length})</h3><ul class="error-list">${report.failed.map((item) =>
+          `<li>${esc(item.file)}: ${esc(item.error)}</li>`
+        ).join("")}</ul>`
+      : "";
+    showReportDialog("Raport importu", imported + failed);
+  }
+
+  async function importMarkdownBatch(files) {
+    if (!window.crypto || !window.crypto.subtle) {
+      window.alert("Import dokumentów wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.");
+      return;
+    }
+    const report = { imported: [], failed: [] };
+    for (const file of files) {
+      try {
+        if (!file.name.toLowerCase().endsWith(".md")) {
+          throw new Error("to nie jest plik .md");
+        }
+        const content = await file.text();
+        const title = markdownTitle(content) || file.name.replace(/\.md$/i, "") || "Imported document";
+        const id = uniqueId("d");
+        const path = `dossiers/${id}.md`;
+        const bytes = new TextEncoder().encode(content);
+        const hash = await Core.sha256Hex(bytes);
+        const now = new Date().toISOString();
+        const metadata = {
+          id,
+          kind: "document",
+          title,
+          subjectIds: [],
+          file: path,
+          sources: [],
+          tags: [],
+          confidence: "unknown",
+          privacy: "private",
+          contentHash: hash,
+          sizeBytes: bytes.length,
+          createdAt: now,
+          updatedAt: now,
+        };
+        state.vault.index.dossiers.push(metadata);
+        state.vault.files.set(path, { text: content, bytes });
+        state.vault.hashes.set(path, hash);
+        report.imported.push({ title, file: file.name });
+      } catch (error) {
+        report.failed.push({ file: file.name, error: error.message });
+      }
+    }
+    if (report.imported.length) {
+      state.tab = "documents";
+      state.selectedDossierId = null;
+      state.selectedPersonId = null;
+      state.selectedSourceId = null;
+      afterEdit();
+    }
+    showImportReport(report);
+  }
+
   async function importMarkdownFile(event) {
-    const file = (event.target.files || [])[0];
+    const files = Array.from(event.target.files || []);
     event.target.value = "";
-    if (!file || !state.vault) return;
+    if (!files.length || !state.vault) return;
+    if (files.length > 1) {
+      await importMarkdownBatch(files);
+      return;
+    }
+    const file = files[0];
     try {
       const content = await file.text();
       const title = markdownTitle(content) || file.name.replace(/\.md$/i, "") || "Imported document";
       openDossierEditor(null, { title, content, kind: "document" });
     } catch (error) {
       toast("Nie udało się odczytać pliku Markdown: " + error.message);
+    }
+  }
+
+  async function createNewVault() {
+    clearStartError();
+    if (typeof window.showDirectoryPicker !== "function") {
+      const archive = Core.writeZip(new Map([
+        ["family-vault.json", JSON.stringify(Core.emptyIndex(), null, 2) + "\n"],
+      ]));
+      downloadBytes(archive, "family-vault.zip");
+      toast("Pobrano pusty vault ZIP. Otwórz go przyciskiem Otwórz ZIP.");
+      return;
+    }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: "readwrite" });
+      for await (const entry of handle.values()) {
+        throw new Error("wybrany katalog nie jest pusty; wybierz pusty katalog");
+      }
+      await handle.getDirectoryHandle("dossiers", { create: true });
+      await handle.getDirectoryHandle("backups", { create: true });
+      await writeFileToDirectory(handle, "family-vault.json", JSON.stringify(Core.emptyIndex(), null, 2) + "\n");
+      await loadDirectoryHandle(handle);
+      toast("Utworzono nowy vault.");
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      showError("Nie udało się utworzyć vaulta: " + error.message);
     }
   }
 
@@ -539,6 +645,9 @@
         break;
       case "edit-dossier":
         if (dataset.dossierId) openDossierEditor(dataset.dossierId);
+        break;
+      case "delete-dossier":
+        if (dataset.dossierId) deleteDossier(dataset.dossierId);
         break;
       case "new-source":
         openSourceEditor(null);
@@ -604,6 +713,22 @@
     for (const event of index.events) event.sources = (event.sources || []).filter((id) => id !== sourceId);
     for (const dossier of index.dossiers) dossier.sources = (dossier.sources || []).filter((id) => id !== sourceId);
     state.selectedSourceId = null;
+    afterEdit();
+  }
+
+  function deleteDossier(dossierId) {
+    if (!state.vault) return;
+    const dossier = state.vault.maps.dossiers.get(dossierId);
+    if (!dossier) return;
+    if (!window.confirm(`Usunąć dokument „${dossier.title || "(bez tytułu)"}” i jego plik Markdown? Kopia zostanie zachowana w backups/.`)) return;
+    const path = dossier.file;
+    state.vault.index.dossiers = state.vault.index.dossiers.filter((item) => item.id !== dossierId);
+    state.vault.files.delete(path);
+    state.vault.hashes.delete(path);
+    if (state.vault.baseFiles.has(path)) {
+      state.vault.deletedFiles.add(path);
+    }
+    state.selectedDossierId = null;
     afterEdit();
   }
 
@@ -1230,6 +1355,29 @@
       }
     }
 
+    const deletions = [];
+    for (const path of state.vault.deletedFiles) {
+      if (!state.vault.baseFiles.has(path)) continue;
+      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) {
+        throw new Error("Nieobsługiwana ścieżka usuwania: " + path);
+      }
+      const fileName = path.slice("dossiers/".length);
+      if (!/^[^/]+\.md$/.test(fileName)) {
+        throw new Error("Niebezpieczna nazwa usuwania: " + fileName);
+      }
+      const current = await readOptionalBytes(dossiersDirectory, fileName);
+      if (current === null) throw new Error(`Brak pliku ${fileName} do usunięcia.`);
+      const baseHash = state.vault.baseHashes.get(path);
+      if (!baseHash) throw new Error("Brak sumy kontrolnej pliku do usunięcia.");
+      const actualHash = await Core.sha256Hex(current);
+      if (actualHash !== baseHash) {
+        throw new Error(`Konflikt: plik ${fileName} został zmieniony poza aplikacją.`);
+      }
+      const oldMetadata = currentIndex.dossiers.find((dossier) => dossier.file === path);
+      if (!oldMetadata) throw new Error("Brak metadanych usuwanego dokumentu: " + path);
+      deletions.push({ path, fileName, old: current, dossierId: oldMetadata.id });
+    }
+
     const updatedAt = new Date().toISOString();
     const newIndex = clone(state.vault.index);
     newIndex.revision = state.vault.index.revision + 1;
@@ -1256,8 +1404,12 @@
       const metadata = newIndex.dossiers.find((dossier) => dossier.file === change.path);
       await backupDossier(root, metadata.id, change.old);
     }
+    for (const deletion of deletions) {
+      await backupDossier(root, deletion.dossierId, deletion.old);
+    }
 
     const written = [];
+    const removed = [];
     try {
       for (const change of changes) {
         await writeFileToDirectory(
@@ -1267,8 +1419,19 @@
         );
         written.push(change);
       }
+      for (const deletion of deletions) {
+        await dossiersDirectory.removeEntry(deletion.fileName);
+        removed.push(deletion);
+      }
       await writeFileToDirectory(root, "family-vault.json", JSON.stringify(newIndex, null, 2) + "\n");
     } catch (error) {
+      for (const deletion of removed.reverse()) {
+        try {
+          await writeFileToDirectory(dossiersDirectory, deletion.fileName, deletion.old);
+        } catch (rollbackError) {
+          console.error("Nie udało się przywrócić usuniętego pliku", rollbackError);
+        }
+      }
       for (const change of written.reverse()) {
         try {
           if (change.isNew) await dossiersDirectory.removeEntry(change.fileName);
@@ -1286,6 +1449,7 @@
     state.vault.baseIndex = clone(newIndex);
     state.vault.baseFiles = new Map([...state.vault.files].map(([path, entry]) => [path, entry.text]));
     state.vault.baseHashes = new Map(state.vault.hashes);
+    state.vault.deletedFiles.clear();
     state.dirty = false;
     render();
     toast("Zapisano vault.");
@@ -1294,6 +1458,29 @@
   async function exportZip() {
     const report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
     if (!report.ok) throw new Error("Baza nie przechodzi walidacji: " + (report.errors[0] || "błąd"));
+    const deletions = [];
+    for (const path of state.vault.deletedFiles) {
+      if (!state.vault.baseFiles.has(path)) continue;
+      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) {
+        throw new Error("Nieobsługiwana ścieżka usuwania: " + path);
+      }
+      const fileName = path.slice("dossiers/".length);
+      if (!/^[^/]+\.md$/.test(fileName)) {
+        throw new Error("Niebezpieczna nazwa usuwania: " + fileName);
+      }
+      const current = await readOptionalBytes(dossiersDirectory, fileName);
+      if (current === null) throw new Error(`Brak pliku ${fileName} do usunięcia.`);
+      const baseHash = state.vault.baseHashes.get(path);
+      if (!baseHash) throw new Error("Brak sumy kontrolnej pliku do usunięcia.");
+      const actualHash = await Core.sha256Hex(current);
+      if (actualHash !== baseHash) {
+        throw new Error(`Konflikt: plik ${fileName} został zmieniony poza aplikacją.`);
+      }
+      const oldMetadata = currentIndex.dossiers.find((dossier) => dossier.file === path);
+      if (!oldMetadata) throw new Error("Brak metadanych usuwanego dokumentu: " + path);
+      deletions.push({ path, fileName, old: current, dossierId: oldMetadata.id });
+    }
+
     const updatedAt = new Date().toISOString();
     const newIndex = clone(state.vault.index);
     newIndex.revision = state.vault.index.revision + 1;
@@ -1326,6 +1513,7 @@
     state.vault.baseIndex = clone(newIndex);
     state.vault.baseFiles = new Map([...state.vault.files].map(([path, entry]) => [path, entry.text]));
     state.vault.baseHashes = new Map(state.vault.hashes);
+    state.vault.deletedFiles.clear();
     state.dirty = false;
     render();
     toast("Pobrano nowy ZIP. Zastąp nim plik źródłowy.");
@@ -1537,7 +1725,10 @@
           <h2>${esc(dossier.title)}</h2>
           <div class="doc-meta">${subjects ? `Osoby: ${subjects}` : "Bez powiązanych osób"}</div>
           ${tags}
-          <div class="inline-actions"><button type="button" class="small" data-action="edit-dossier" data-dossier-id="${esc(dossier.id)}">Edytuj dokument</button></div>
+          <div class="inline-actions">
+            <button type="button" class="small" data-action="edit-dossier" data-dossier-id="${esc(dossier.id)}">Edytuj dokument</button>
+            <button type="button" class="small danger" data-action="delete-dossier" data-dossier-id="${esc(dossier.id)}">Usuń dokument</button>
+          </div>
         </header>
         <div class="markdown">${content}</div>
       </article>`;
@@ -1835,6 +2026,7 @@
       </div>
       <div class="inline-actions">
         <button type="button" class="small primary" data-action="edit-dossier" data-dossier-id="${esc(dossier.id)}">Edytuj dokument</button>
+        <button type="button" class="small danger" data-action="delete-dossier" data-dossier-id="${esc(dossier.id)}">Usuń dokument</button>
       </div>
       ${tags}
       <section class="inspector-section"><h3>Osoby</h3>${subjects}</section>

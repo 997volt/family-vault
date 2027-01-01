@@ -51,6 +51,25 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  function emptyIndex() {
+    const now = new Date().toISOString();
+    return {
+      schema: SCHEMA,
+      revision: 0,
+      meta: {
+        title: "",
+        description: "",
+        createdAt: now,
+        updatedAt: now,
+      },
+      people: [],
+      relationships: [],
+      events: [],
+      sources: [],
+      dossiers: [],
+    };
+  }
+
   function escapeHtml(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({
       "&": "&amp;",
@@ -1198,6 +1217,7 @@
     normalizeSource,
     normalizeDossier,
     normalizeIndex,
+    emptyIndex,
     validateIndex,
     formatDate,
     lifeDates,
