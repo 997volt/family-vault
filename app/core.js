@@ -29,6 +29,9 @@
   const SEARCH_OUTCOMES = new Set(["found", "no_match", "partial", "blocked", "error"]);
   const SEARCH_SCOPES = new Set(["person", "family", "place", "collection"]);
   const SEARCH_PERFORMED_BY = new Set(["user", "agent", "unknown"]);
+  const MEDIA_ROLES = new Set(["attachment", "source_snapshot"]);
+  const CAPTURE_METHODS = new Set(["browser_pdf", "browser_screenshot", "text_copy", "html_save", "manual_upload", "other"]);
+  const LINK_STATUSES = new Set(["unknown", "alive", "dead", "changed"]);
   const PRIVACY = new Set(["private", "family", "public"]);
   const ID_PATTERNS = {
     person: /^p_[A-Za-z0-9][A-Za-z0-9_-]*$/,
@@ -213,9 +216,12 @@
       "externalId",
       "canonicalUrl",
       "sourceType",
+      "linkStatus",
+      "linkCheckedAt",
     ]) {
       out[field] = String(out[field] == null ? "" : out[field]);
     }
+    out.linkStatus = out.linkStatus || "unknown";
     return out;
   }
 
@@ -246,6 +252,10 @@
     }
     out.kind = out.kind || "other";
     out.privacy = out.privacy || "private";
+    out.role = out.role || "attachment";
+    for (const field of ["capturedAt", "capturedUrl", "captureMethod", "captureNote"]) {
+      out[field] = String(out[field] == null ? "" : out[field]);
+    }
     out.sizeBytes = out.sizeBytes == null ? 0 : out.sizeBytes;
     return out;
   }
@@ -607,6 +617,19 @@
     });
   }
 
+  function checkIsoTimestamp(value, label, errors) {
+    if (typeof value !== "string") {
+      errors.push(`${label}: expected a string`);
+      return;
+    }
+    const text = value.trim();
+    if (!text) return;
+    const pattern = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+    if (!pattern.test(text) || Number.isNaN(Date.parse(text))) {
+      errors.push(`${label}: expected ISO date or timestamp`);
+    }
+  }
+
   function checkReviewDate(value, label, errors) {
     if (typeof value !== "string") {
       errors.push(`${label}: expected a string`);
@@ -707,8 +730,14 @@
       if (typeof source.title !== "string" || !source.title.trim()) {
         errors.push(`${label}.title: must not be empty`);
       }
-      for (const field of ["author", "publication", "date", "url", "citation", "accessed", "notes", "provider", "externalId", "canonicalUrl", "sourceType"]) {
+      for (const field of ["author", "publication", "date", "url", "citation", "accessed", "notes", "provider", "externalId", "canonicalUrl", "sourceType", "linkCheckedAt"]) {
         if (typeof source[field] !== "string") errors.push(`${label}.${field}: expected a string`);
+      }
+      if (!LINK_STATUSES.has(source.linkStatus)) {
+        errors.push(`${label}.linkStatus: expected one of ${[...LINK_STATUSES].join(", ")}`);
+      }
+      if (typeof source.linkCheckedAt === "string") {
+        checkReviewDate(source.linkCheckedAt, `${label}.linkCheckedAt`, errors);
       }
     }
 
@@ -948,6 +977,25 @@
       if (typeof item.title !== "string" || !item.title.trim()) errors.push(`${label}.title: must not be empty`);
       if (!MEDIA_KINDS.has(item.kind)) errors.push(`${label}.kind: expected one of ${[...MEDIA_KINDS].join(", ")}`);
       if (!PRIVACY.has(item.privacy)) errors.push(`${label}.privacy: expected one of ${[...PRIVACY].join(", ")}`);
+      if (!MEDIA_ROLES.has(item.role)) errors.push(`${label}.role: expected one of ${[...MEDIA_ROLES].join(", ")}`);
+      for (const field of ["capturedUrl", "captureNote"]) {
+        if (typeof item[field] !== "string") errors.push(`${label}.${field}: expected a string`);
+      }
+      if (typeof item.capturedAt !== "string") {
+        errors.push(`${label}.capturedAt: expected a string`);
+      } else {
+        checkIsoTimestamp(item.capturedAt, `${label}.capturedAt`, errors);
+      }
+      if (typeof item.captureMethod !== "string") {
+        errors.push(`${label}.captureMethod: expected a string`);
+      } else if (item.captureMethod && !CAPTURE_METHODS.has(item.captureMethod)) {
+        errors.push(`${label}.captureMethod: expected one of ${[...CAPTURE_METHODS].join(", ")}`);
+      }
+      if (item.role === "source_snapshot") {
+        if (!item.sourceId) errors.push(`${label}.sourceId: a source snapshot requires a source`);
+        if (!String(item.capturedAt || "").trim()) errors.push(`${label}.capturedAt: a source snapshot requires capture date`);
+        if (!String(item.captureMethod || "").trim()) errors.push(`${label}.captureMethod: a source snapshot requires capture method`);
+      }
       for (const [field, ids] of [["dossierId", dids], ["personId", pids], ["sourceId", sids]]) {
         const value = item[field];
         if (typeof value !== "string") errors.push(`${label}.${field}: expected a string`);
@@ -2221,6 +2269,9 @@
     SEARCH_OUTCOMES,
     SEARCH_SCOPES,
     SEARCH_PERFORMED_BY,
+    MEDIA_ROLES,
+    CAPTURE_METHODS,
+    LINK_STATUSES,
     TREE_CARD_WIDTH,
     TREE_CARD_HEIGHT,
     TREE_HGAP,

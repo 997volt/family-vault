@@ -61,6 +61,8 @@ async function makeFixture() {
         externalId: "",
         canonicalUrl: "",
         sourceType: "",
+        linkStatus: "unknown",
+        linkCheckedAt: "",
       },
     ],
     relationships: [
@@ -360,6 +362,11 @@ test("validates media metadata and media files", async () => {
     kind: "other",
     description: "",
     privacy: "private",
+    role: "attachment",
+    capturedAt: "",
+    capturedUrl: "",
+    captureMethod: "",
+    captureNote: "",
     contentType: "application/octet-stream",
     contentHash: hash,
     sizeBytes: payload.length,
@@ -699,4 +706,68 @@ test("finds source duplicate candidates from dedupe fields and fallback identity
   });
   assert.deepEqual(byIdentity.map((item) => item.id), ["s_one"]);
   assert.deepEqual(core.findSourceDuplicates(fixture.index, { title: "No match" }), []);
+});
+
+test("normalizes and validates source snapshot metadata and source link status", async () => {
+  const fixture = await makeFixture();
+  const payload = new TextEncoder().encode("snapshot bytes");
+  const hash = await core.sha256Hex(payload);
+  const snapshot = core.normalizeMedia({
+    id: "m_snapshot",
+    sourceId: "s_one",
+    title: "Synthetic snapshot",
+    file: "media/m_snapshot/snapshot.pdf",
+    kind: "pdf",
+    privacy: "private",
+    role: "source_snapshot",
+    capturedAt: "2027-01-01T12:00:00+00:00",
+    capturedUrl: "https://example.test/source",
+    captureMethod: "browser_pdf",
+    captureNote: "Synthetic capture note",
+    contentType: "application/pdf",
+    contentHash: hash,
+    sizeBytes: payload.length,
+    createdAt: "2027-01-01T12:00:00+00:00",
+    updatedAt: "2027-01-01T12:00:00+00:00",
+  });
+  fixture.index.media = [snapshot];
+  fixture.files.set(snapshot.file, { text: "", bytes: payload });
+  fixture.hashes.set(snapshot.file, hash);
+  fixture.index.sources[0] = core.normalizeSource({
+    ...fixture.index.sources[0],
+    linkStatus: "dead",
+    linkCheckedAt: "2027-01-01",
+  });
+  let report = core.validateIndex(fixture.index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, true, JSON.stringify(report));
+  assert.equal(snapshot.role, "source_snapshot");
+  assert.equal(snapshot.captureMethod, "browser_pdf");
+
+  fixture.index.media = [core.normalizeMedia({
+    ...snapshot,
+    id: "m_bad",
+    file: "media/m_bad/snapshot.pdf",
+    sourceId: "",
+    capturedAt: "yesterday",
+    captureMethod: "",
+  })];
+  fixture.index.sources[0].linkStatus = "maybe";
+  fixture.index.sources[0].linkCheckedAt = "last week";
+  report = core.validateIndex(fixture.index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, false);
+  const errors = report.errors.join("\n");
+  for (const fragment of [
+    "a source snapshot requires a source",
+    "capturedAt",
+    "a source snapshot requires capture method",
+    "linkStatus",
+    "linkCheckedAt",
+  ]) {
+    assert.match(errors, new RegExp(fragment));
+  }
+  const attachment = core.normalizeMedia({ title: "Attachment", file: "media/m_x/a.txt" });
+  assert.equal(attachment.role, "attachment");
+  assert.equal(attachment.capturedAt, "");
+  const source = core.normalizeSource({ title: "Synthetic source" });
+  assert.equal(source.linkStatus, "unknown");
 });
