@@ -63,6 +63,7 @@ async function makeFixture() {
         sourceType: "",
         linkStatus: "unknown",
         linkCheckedAt: "",
+        reviewIntervalDays: 0,
       },
     ],
     relationships: [
@@ -966,4 +967,46 @@ test("compares snapshot text and builds a source timeline", async () => {
   const review2 = core.linkReview(fixture.index, "2027-01-02");
   assert.equal(review2.counts.textChanged, 0);
   assert.equal(review2.sources[0].textChanged, false);
+});
+
+test("supports per-source review intervals and snapshot freshness", async () => {
+  const fixture = await makeFixture();
+  fixture.index.sources[0] = core.normalizeSource({
+    ...fixture.index.sources[0],
+    url: "https://example.test/source",
+    linkStatus: "alive",
+    linkCheckedAt: "2027-01-01",
+    reviewIntervalDays: 30,
+  });
+  assert.equal(core.normalizeSource({ title: "Synthetic source" }).reviewIntervalDays, 0);
+  fixture.index.media = [core.normalizeMedia({
+    id: "m_old_snapshot",
+    sourceId: "s_one",
+    title: "Old snapshot",
+    file: "media/m_old_snapshot/snapshot.html",
+    kind: "other",
+    role: "source_snapshot",
+    capturedAt: "2027-01-01T10:00:00+00:00",
+    captureMethod: "html_save",
+    extractedText: "Old snapshot text",
+    contentHash: "sha256:" + "a".repeat(64),
+    sizeBytes: 1,
+  })];
+  const review = core.linkReview(fixture.index, "2027-03-01");
+  const row = review.sources[0];
+  assert.equal(row.reviewIntervalDays, 30);
+  assert.equal(row.reviewCutoff, "2027-01-30");
+  assert.equal(row.stale, true);
+  assert.equal(row.snapshotStale, true);
+  assert.equal(row.singleSnapshot, true);
+  assert.equal(row.needsAttention, true);
+  assert.equal(review.counts.snapshotStale, 1);
+  assert.equal(review.counts.singleSnapshot, 1);
+  assert.equal(review.cutoff, "2026-03-01");
+  const invalid = core.validateIndex({
+    ...fixture.index,
+    sources: [{ ...fixture.index.sources[0], reviewIntervalDays: 99999 }],
+  }, fixture.files, fixture.hashes);
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.errors.join("\n"), /reviewIntervalDays/);
 });

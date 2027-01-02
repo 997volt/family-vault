@@ -225,6 +225,11 @@
       out[field] = String(out[field] == null ? "" : out[field]);
     }
     out.linkStatus = out.linkStatus || "unknown";
+    if (out.reviewIntervalDays === undefined || out.reviewIntervalDays === null || out.reviewIntervalDays === "") {
+      out.reviewIntervalDays = 0;
+    } else if (typeof out.reviewIntervalDays === "string" && /^\d+$/.test(out.reviewIntervalDays.trim())) {
+      out.reviewIntervalDays = Number(out.reviewIntervalDays.trim());
+    }
     return out;
   }
 
@@ -741,6 +746,9 @@
       }
       if (typeof source.linkCheckedAt === "string") {
         checkReviewDate(source.linkCheckedAt, `${label}.linkCheckedAt`, errors);
+      }
+      if (!isInt(source.reviewIntervalDays) || source.reviewIntervalDays < 0 || source.reviewIntervalDays > 3650) {
+        errors.push(`${label}.reviewIntervalDays: expected an integer from 0 to 3650`);
       }
     }
 
@@ -1678,23 +1686,33 @@
           mediaItems[mediaItems.length - 1].extractedText || "",
         ).changed);
       }
+      const sourceInterval = Number(source.reviewIntervalDays) || 0;
+      const intervalDays = sourceInterval > 0 ? sourceInterval : LINK_REVIEW_MAX_AGE_DAYS;
+      const rowCutoff = shiftIsoDay(todayText, -intervalDays);
       const unchecked = !checkedValid || linkStatus === "unknown";
-      const stale = checkedValid && linkCheckedAt < cutoff;
+      const stale = checkedValid && linkCheckedAt < rowCutoff;
       const deadOrChanged = linkStatus === "dead" || linkStatus === "changed";
+      const snapshotDay = String(latestSnapshotAt || "").slice(0, 10);
+      const snapshotStale = isValidIsoDay(snapshotDay) && snapshotDay < rowCutoff;
+      const singleSnapshot = snapshotCount === 1;
       rows.push({
         sourceId: source.id || "",
         title: source.title || "",
         url,
         linkStatus,
         linkCheckedAt,
+        reviewIntervalDays: intervalDays,
+        reviewCutoff: rowCutoff,
         unchecked,
         stale,
         deadOrChanged,
         textChanged,
         snapshotCount,
         latestSnapshotAt,
+        snapshotStale,
+        singleSnapshot,
         missingSnapshot: snapshotCount === 0,
-        needsAttention: unchecked || stale || deadOrChanged || textChanged,
+        needsAttention: unchecked || stale || deadOrChanged || textChanged || snapshotStale,
       });
     }
     const count = (predicate) => rows.filter(predicate).length;
@@ -1712,6 +1730,8 @@
         stale: count((row) => row.stale),
         deadOrChanged: count((row) => row.deadOrChanged),
         textChanged: count((row) => row.textChanged),
+        snapshotStale: count((row) => row.snapshotStale),
+        singleSnapshot: count((row) => row.singleSnapshot),
         withSnapshot: count((row) => row.snapshotCount > 0),
         withoutSnapshot: count((row) => row.missingSnapshot),
         needsAttention: count((row) => row.needsAttention),
