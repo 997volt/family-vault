@@ -215,6 +215,7 @@
     ledgerPerson: "",
     ledgerProvider: "",
     ledgerOutcome: "",
+    linkReviewFilter: "all",
     snapshotSourceId: "",
     dirty: false,
   };
@@ -798,6 +799,11 @@
       if (event.target.id === "ledgerPersonFilter") state.ledgerPerson = event.target.value;
       if (event.target.id === "ledgerProviderFilter") state.ledgerProvider = event.target.value;
       if (event.target.id === "ledgerOutcomeFilter") state.ledgerOutcome = event.target.value;
+      render();
+      return;
+    }
+    if (event.target.id === "linkReviewFilter") {
+      state.linkReviewFilter = event.target.value;
       render();
       return;
     }
@@ -2227,6 +2233,9 @@
       case "delete-source":
         if (dataset.sourceId) deleteSource(dataset.sourceId);
         break;
+      case "mark-link-checked":
+        if (dataset.sourceId) markLinkChecked(dataset.sourceId);
+        break;
       default:
         break;
     }
@@ -2410,6 +2419,17 @@
     state.selectedSourceId = null;
     state.tab = "tree";
     afterEdit();
+  }
+
+  function markLinkChecked(sourceId) {
+    if (!state.vault) return;
+    const source = state.vault.maps.sources.get(sourceId);
+    if (!source) return;
+    const checkedAt = new Date().toISOString().slice(0, 10);
+    source.linkCheckedAt = checkedAt;
+    if (!source.linkStatus || source.linkStatus === "unknown") source.linkStatus = "alive";
+    afterEdit();
+    toast(`Oznaczono link jako sprawdzony (${checkedAt}).`);
   }
 
   function deleteSource(sourceId) {
@@ -2910,6 +2930,7 @@
       notes: "",
       linkStatus: "unknown",
       linkCheckedAt: "",
+      reviewIntervalDays: 0,
     };
     const body = `
       <div class="form-grid">
@@ -2920,6 +2941,7 @@
         <div class="field"><label for="se_accessed">Dostęp</label><input id="se_accessed" value="${esc(source.accessed || "")}"></div>
         <div class="field"><label for="se_link_status">Status linku</label><select id="se_link_status">${selectOptions(Object.keys(LINK_STATUS_PL), LINK_STATUS_PL, source.linkStatus || "unknown")}</select></div>
         <div class="field"><label for="se_link_checked">Sprawdzono link (RRRR-MM-DD)</label><input id="se_link_checked" value="${esc(source.linkCheckedAt || "")}"></div>
+        <div class="field"><label for="se_review_interval">Przegląd co (dni; 0 = domyślnie 365)</label><input id="se_review_interval" type="number" min="0" max="3650" step="1" value="${esc(source.reviewIntervalDays || 0)}"></div>
         <div class="field full"><label for="se_url">URL</label><input id="se_url" value="${esc(source.url || "")}"></div>
         <div class="field full"><label for="se_citation">Cytowanie</label><textarea id="se_citation" rows="3">${esc(source.citation || "")}</textarea></div>
         <div class="field full"><label for="se_notes">Notatki</label><textarea id="se_notes" rows="3">${esc(source.notes || "")}</textarea></div>
@@ -2928,6 +2950,12 @@
     $("dialogSave").addEventListener("click", () => {
       const title = requireText("se_title", "Tytuł źródła jest wymagany.");
       if (!title) return;
+      const intervalRaw = textValue("se_review_interval");
+      const reviewIntervalDays = intervalRaw === "" ? 0 : Number(intervalRaw);
+      if (!Number.isInteger(reviewIntervalDays) || reviewIntervalDays < 0 || reviewIntervalDays > 3650) {
+        showFieldError("Interwał przeglądu musi być liczbą całkowitą od 0 do 3650 dni.", "se_review_interval");
+        return;
+      }
       const updated = {
         id: existing ? existing.id : uniqueId("s"),
         title,
@@ -2940,6 +2968,7 @@
         notes: $("se_notes").value,
         linkStatus: textValue("se_link_status") || "unknown",
         linkCheckedAt: textValue("se_link_checked"),
+        reviewIntervalDays,
       };
       if (existing) {
         Object.assign(existing, updated);
@@ -3898,6 +3927,8 @@
       counts.textChanged ? `<span class="chip chip-warn">zmieniona treść kopii: ${counts.textChanged}</span>` : "",
       counts.unchecked ? `<span class="chip chip-warn">bez sprawdzenia: ${counts.unchecked}</span>` : "",
       counts.stale ? `<span class="chip chip-warn">przeterminowane: ${counts.stale}</span>` : "",
+      counts.snapshotStale ? `<span class="chip chip-warn">nieświeże kopie: ${counts.snapshotStale}</span>` : "",
+      counts.singleSnapshot ? `<span class="chip chip-warn">tylko 1 kopia: ${counts.singleSnapshot}</span>` : "",
     ].filter(Boolean).join("");
     const group = (title, items, meta) => {
       if (!items.length) return "";
@@ -3905,10 +3936,13 @@
         const source = byId.get(row.sourceId);
         const titleText = source ? source.title || "(bez tytułu)" : row.title || row.sourceId;
         const rowMeta = meta(row);
-        return `<button type="button" class="link-review-item" data-source-id="${esc(row.sourceId)}">
-          <strong>${esc(titleText)}</strong>
-          <span class="muted">${esc(rowMeta)}</span>
-        </button>`;
+        return `<div class="link-review-item-row">
+          <button type="button" class="link-review-item" data-source-id="${esc(row.sourceId)}">
+            <strong>${esc(titleText)}</strong>
+            <span class="muted">${esc(rowMeta)}</span>
+          </button>
+          <button type="button" class="small link-review-mark" data-action="mark-link-checked" data-source-id="${esc(row.sourceId)}" title="Ustawia dzisiejszą datę sprawdzenia; nieznany status zmienia na aktywny">Sprawdzone</button>
+        </div>`;
       }).join("");
       return `<details class="link-review-group" open>
         <summary>${esc(title)} <span class="muted">${items.length}</span></summary>
@@ -3918,31 +3952,61 @@
     const critical = review.sources.filter(
       (row) => row.deadOrChanged || row.textChanged || row.unchecked || row.stale
     );
+    const staleSnapshots = review.sources.filter((row) => row.snapshotStale);
+    const singleSnapshots = review.sources.filter((row) => row.singleSnapshot);
     const missing = review.sources.filter((row) => row.missingSnapshot);
-    const groups = [
-      group("Martwe, zmienione lub do sprawdzenia", critical, (row) => {
-        const parts = [
-          LINK_STATUS_PL[row.linkStatus] || row.linkStatus,
-          row.linkCheckedAt || "brak daty sprawdzenia",
-          row.stale ? "termin przeglądu minął" : "",
-          row.textChanged ? "treść kopii zmieniła się od poprzedniej" : "",
-          row.snapshotCount ? `${row.snapshotCount} ${plural(row.snapshotCount, "kopia", "kopie", "kopii")}` : "brak kopii",
-        ];
-        return parts.filter(Boolean).join(" · ");
-      }),
-      group("Bez kopii źródła", missing, (row) => {
-        const parts = [
-          LINK_STATUS_PL[row.linkStatus] || row.linkStatus,
-          row.linkCheckedAt ? `sprawdzono ${row.linkCheckedAt}` : "brak daty sprawdzenia",
-        ];
-        return parts.join(" · ");
-      }),
-    ].join("");
+    const filter = state.linkReviewFilter || "all";
+    const criticalGroup = group("Martwe, zmienione lub do sprawdzenia", critical, (row) => {
+      const parts = [
+        LINK_STATUS_PL[row.linkStatus] || row.linkStatus,
+        row.linkCheckedAt || "brak daty sprawdzenia",
+        row.stale ? "termin przeglądu minął" : "",
+        row.textChanged ? "treść kopii zmieniła się od poprzedniej" : "",
+        row.snapshotCount ? `${row.snapshotCount} ${plural(row.snapshotCount, "kopia", "kopie", "kopii")}` : "brak kopii",
+      ];
+      return parts.filter(Boolean).join(" · ");
+    });
+    const staleGroup = group("Nieświeże kopie", staleSnapshots, (row) => {
+      const parts = [
+        `najnowsza kopia: ${row.latestSnapshotAt || "brak daty"}`,
+        `przegląd co ${row.reviewIntervalDays} ${plural(row.reviewIntervalDays, "dzień", "dni", "dni")}`,
+      ];
+      return parts.join(" · ");
+    });
+    const singleGroup = group("Tylko jedna kopia", singleSnapshots, (row) => {
+      const parts = [
+        `kopia z ${row.latestSnapshotAt || "brak daty"}`,
+        row.snapshotStale ? "do odświeżenia" : "",
+      ];
+      return parts.filter(Boolean).join(" · ");
+    });
+    const missingGroup = group("Bez kopii źródła", missing, (row) => {
+      const parts = [
+        LINK_STATUS_PL[row.linkStatus] || row.linkStatus,
+        row.linkCheckedAt ? `sprawdzono ${row.linkCheckedAt}` : "brak daty sprawdzenia",
+      ];
+      return parts.join(" · ");
+    });
+    const allGroups = [criticalGroup, staleGroup, singleGroup, missingGroup];
+    const groups = {
+      all: allGroups.join(""),
+      critical: criticalGroup,
+      stale: staleGroup,
+      single: singleGroup,
+      missing: missingGroup,
+    }[filter] || allGroups.join("");
+    const filterOptions = selectOptions(
+      ["all", "critical", "stale", "single", "missing"],
+      { all: "wszystkie", critical: "wymagające uwagi", stale: "nieświeże kopie", single: "tylko jedna kopia", missing: "bez kopii" },
+      filter
+    );
     return `<div class="panel link-review-panel">
-      <div class="panel-head"><h2>Przegląd linków</h2><span class="muted">${esc(review.today)} · ${review.maxAgeDays} dni</span></div>
+      <div class="panel-head"><h2>Przegląd linków</h2><span class="muted">${esc(review.today)} · ${review.maxAgeDays} dni</span>
+        <label class="link-review-filter">Pokaż <select id="linkReviewFilter">${filterOptions}</select></label>
+      </div>
       <div class="link-review-summary">${chips}</div>
-      ${groups || (review.counts.withUrl ? '<div class="empty">Wszystkie linki są sprawdzone i mają kopie source_snapshot.</div>' : '<div class="empty">Brak źródeł z adresem URL.</div>')}
-      <p class="field-note">Widok wyliczany z pól linkStatus/linkCheckedAt i kopii źródła. Nie sprawdza linków w sieci.</p>
+      ${groups || (filter !== "all" ? '<div class="empty">Brak źródeł w wybranym filtrze.</div>' : (review.counts.withUrl ? '<div class="empty">Wszystkie linki są sprawdzone i mają kopie source_snapshot.</div>' : '<div class="empty">Brak źródeł z adresem URL.</div>'))}
+      <p class="field-note">Widok wyliczany z pól linkStatus/linkCheckedAt, interwału przeglądu i kopii źródła. Nie sprawdza linków w sieci. Przycisk „Sprawdzone” ustawia dzisiejszą datę i zmienia nieznany status na aktywny.</p>
     </div>`;
   }
 
@@ -4542,6 +4606,7 @@
       <div class="eyebrow">Źródło</div>
       <h2 class="inspector-title">${esc(source.title || "(bez tytułu)")}</h2>
       <div class="inline-actions">
+        ${source.url || source.canonicalUrl ? `<button type="button" class="small" data-action="mark-link-checked" data-source-id="${esc(source.id)}">Oznacz jako sprawdzone</button>` : ""}
         <button type="button" class="small primary" data-action="edit-source" data-source-id="${esc(source.id)}">Edytuj źródło</button>
         <button type="button" class="small danger" data-action="delete-source" data-source-id="${esc(source.id)}">Usuń źródło</button>
       </div>
@@ -4552,6 +4617,7 @@
         <dt>Dostęp</dt><dd>${source.accessed ? esc(source.accessed) : "—"}</dd>
         <dt>URL</dt><dd>${urlHtml}</dd>
         <dt>Status linku</dt><dd>${esc(linkStatus)}${source.linkCheckedAt ? ` · sprawdzono ${esc(source.linkCheckedAt)}` : ""}</dd>
+        <dt>Przegląd</dt><dd>${source.reviewIntervalDays > 0 ? `co ${esc(source.reviewIntervalDays)} ${plural(source.reviewIntervalDays, "dzień", "dni", "dni")}` : "domyślnie co 365 dni"}</dd>
         <dt>Cytowanie</dt><dd>${source.citation ? esc(source.citation) : "—"}</dd>
       </dl>
       ${source.notes ? `<section class="inspector-section"><h3>Notatki</h3><p class="note">${esc(source.notes)}</p></section>` : ""}

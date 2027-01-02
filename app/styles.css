@@ -1752,3 +1752,36 @@ button.small {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+
+.link-review-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.link-review-item-row .link-review-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.link-review-mark {
+  flex: 0 0 auto;
+  align-self: stretch;
+}
+
+.link-review-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.link-review-filter select {
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+}
