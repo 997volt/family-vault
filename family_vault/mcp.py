@@ -136,6 +136,75 @@ READ_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "list_searches",
+        "description": "List search-ledger entries, optionally filtered by person, provider, outcome, or queryKey.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "subjectId": {"type": "string"},
+                "provider": {"type": "string"},
+                "outcome": {"type": "string"},
+                "queryKey": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_search",
+        "description": "Return one search-ledger entry by id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "search_searches",
+        "description": "Search search-ledger entries by provider, query, result, and notes text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_search_coverage",
+        "description": "Return derived person × provider coverage rows from the search ledger.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"personId": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "find_search_duplicates",
+        "description": "Find fresh existing searches that match a proposed provider/query/subject combination.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "data": {"type": "object"},
+                "excludeId": {"type": "string"},
+            },
+            "required": ["data"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "find_source_duplicates",
+        "description": "Find existing sources that match provider/externalId, canonical URL, or title/author/date.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "data": {"type": "object"},
+                "excludeId": {"type": "string"},
+            },
+            "required": ["data"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -223,6 +292,36 @@ WRITE_TOOLS: list[dict[str, Any]] = [
     _write_tool("add_research", "Create a research question/hypothesis."),
     _write_tool("update_research", "Update a research question/hypothesis.", identifier=True),
     _write_tool("delete_research", "Delete a research question/hypothesis.", identifier=True, data=False),
+    {
+        "name": "add_search",
+        "description": "Record one search-ledger attempt. Fresh duplicates require retryOf or allowDuplicate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "data": {"type": "object"},
+                "expectedRevision": {"type": "integer"},
+                "allowDuplicate": {"type": "boolean"},
+            },
+            "required": ["data"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "update_search",
+        "description": "Update one search-ledger attempt. Fresh duplicates require retryOf or allowDuplicate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "data": {"type": "object"},
+                "expectedRevision": {"type": "integer"},
+                "allowDuplicate": {"type": "boolean"},
+            },
+            "required": ["id", "data"],
+            "additionalProperties": False,
+        },
+    },
+    _write_tool("delete_search", "Delete one search-ledger attempt and clear retryOf references.", identifier=True, data=False),
     _write_tool(
         "import_markdown",
         "Import Markdown as a new dossier; content is required and title falls back to the first H1.",
@@ -277,6 +376,8 @@ EDITOR_WRITE_NAMES = {
     "import_gedcom",
     "add_research",
     "update_research",
+    "add_search",
+    "update_search",
 }
 
 
@@ -309,6 +410,7 @@ def _identity(result: dict[str, Any]) -> tuple[str, str]:
         ("dossier", "dossier"),
         ("media", "media"),
         ("research", "research"),
+        ("search", "search"),
     ):
         value = result.get(key)
         if isinstance(value, dict) and isinstance(value.get("id"), str):
@@ -358,6 +460,38 @@ def call_tool(
             return vault.list_media()
         if name == "list_research":
             return vault.list_research()
+        if name == "list_searches":
+            subject_id = arguments.get("subjectId")
+            provider = arguments.get("provider")
+            outcome = arguments.get("outcome")
+            query_key = arguments.get("queryKey")
+            return vault.list_searches(
+                subject_id=str(subject_id) if subject_id is not None else None,
+                provider=str(provider) if provider is not None else None,
+                outcome=str(outcome) if outcome is not None else None,
+                query_key=str(query_key) if query_key is not None else None,
+            )
+        if name == "get_search":
+            return vault.get_search(str(arguments.get("id", "")))
+        if name == "search_searches":
+            return vault.search_searches(str(arguments.get("query", "")))
+        if name == "get_search_coverage":
+            person_id = arguments.get("personId")
+            return vault.search_coverage(
+                str(person_id) if person_id is not None else None
+            )
+        if name == "find_search_duplicates":
+            exclude_id = arguments.get("excludeId")
+            return vault.find_search_duplicates(
+                arguments.get("data"),
+                exclude_id=str(exclude_id) if exclude_id is not None else None,
+            )
+        if name == "find_source_duplicates":
+            exclude_id = arguments.get("excludeId")
+            return vault.find_source_duplicates(
+                arguments.get("data"),
+                exclude_id=str(exclude_id) if exclude_id is not None else None,
+            )
         if name == "get_dossier":
             return vault.get_dossier(str(arguments.get("id", "")))
         if name == "search_dossiers":
@@ -453,6 +587,23 @@ def call_tool(
         result = vault.update_research(str(arguments.get("id", "")), data, expected)
     elif name == "delete_research":
         result = vault.delete_research(str(arguments.get("id", "")), expected)
+    elif name == "add_search":
+        allow_duplicate = arguments.get("allowDuplicate", False)
+        if not isinstance(allow_duplicate, bool):
+            raise VaultError("allowDuplicate must be a boolean")
+        result = vault.create_search(data, expected, allow_duplicate=allow_duplicate)
+    elif name == "update_search":
+        allow_duplicate = arguments.get("allowDuplicate", False)
+        if not isinstance(allow_duplicate, bool):
+            raise VaultError("allowDuplicate must be a boolean")
+        result = vault.update_search(
+            str(arguments.get("id", "")),
+            data,
+            expected,
+            allow_duplicate=allow_duplicate,
+        )
+    elif name == "delete_search":
+        result = vault.delete_search(str(arguments.get("id", "")), expected)
     elif name == "import_markdown":
         content = arguments.get("content")
         if not isinstance(content, str):

@@ -45,6 +45,9 @@ WRITE_TOOL_NAMES = {
     "add_research",
     "update_research",
     "delete_research",
+    "add_search",
+    "update_search",
+    "delete_search",
 }
 
 

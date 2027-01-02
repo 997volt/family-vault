@@ -33,6 +33,8 @@ EDITOR_COMMANDS = {
     "import-gedcom",
     "add-research",
     "update-research",
+    "add-search",
+    "update-search",
 }
 
 WRITE_COMMANDS = {
@@ -60,6 +62,9 @@ WRITE_COMMANDS = {
     "add-research": "add_research",
     "update-research": "update_research",
     "delete-research": "delete_research",
+    "add-search": "add_search",
+    "update-search": "update_search",
+    "delete-search": "delete_search",
     "export-zip": "export_zip",
     "import-zip": "import_zip",
 }
@@ -173,6 +178,33 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("dossiers", help="list dossier metadata")
     subparsers.add_parser("list-media", help="list media metadata")
     subparsers.add_parser("list-research", help="list research questions")
+    list_searches = subparsers.add_parser(
+        "list-searches", help="list search-ledger entries"
+    )
+    list_searches.add_argument("--person", dest="subject_id", help="filter by person id")
+    list_searches.add_argument("--provider", help="filter by normalized provider")
+    list_searches.add_argument("--outcome", help="filter by outcome")
+    list_searches.add_argument("--query-key", dest="query_key", help="filter by queryKey")
+    get_search = subparsers.add_parser("get-search", help="show one search-ledger entry")
+    get_search.add_argument("id")
+    search_searches = subparsers.add_parser(
+        "search-searches", help="search search-ledger entries"
+    )
+    search_searches.add_argument("query")
+    search_coverage = subparsers.add_parser(
+        "search-coverage", help="show derived person × provider coverage"
+    )
+    search_coverage.add_argument("--person", dest="person_id", help="filter by person id")
+    find_search_duplicates = subparsers.add_parser(
+        "find-search-duplicates", help="find fresh searches matching proposed data"
+    )
+    find_search_duplicates.add_argument("--data", required=True, help="JSON object; use '-' for stdin")
+    find_search_duplicates.add_argument("--exclude-id", dest="exclude_id")
+    find_source_duplicates = subparsers.add_parser(
+        "find-source-duplicates", help="find sources matching proposed dedupe fields"
+    )
+    find_source_duplicates.add_argument("--data", required=True, help="JSON object; use '-' for stdin")
+    find_source_duplicates.add_argument("--exclude-id", dest="exclude_id")
     document = subparsers.add_parser("document", help="show one dossier and its Markdown")
     document.add_argument("id")
     export_csv = subparsers.add_parser("export-csv", help="export people, relationships or sources as CSV")
@@ -250,6 +282,23 @@ def build_parser() -> argparse.ArgumentParser:
     delete_research = subparsers.add_parser("delete-research", help="delete a research question (write)")
     add_write_arguments(delete_research, identifier=True)
 
+    add_search = subparsers.add_parser("add-search", help="record one search attempt (write)")
+    add_write_arguments(add_search, data=True)
+    add_search.add_argument(
+        "--allow-duplicate",
+        action="store_true",
+        help="confirm recording a fresh duplicate search",
+    )
+    update_search = subparsers.add_parser("update-search", help="update one search attempt (write)")
+    add_write_arguments(update_search, identifier=True, data=True)
+    update_search.add_argument(
+        "--allow-duplicate",
+        action="store_true",
+        help="confirm recording a fresh duplicate search",
+    )
+    delete_search = subparsers.add_parser("delete-search", help="delete one search attempt (write)")
+    add_write_arguments(delete_search, identifier=True)
+
     import_csv = subparsers.add_parser(
         "import-csv", help="import people, relationships or sources from CSV (write)"
     )
@@ -301,6 +350,7 @@ def _identity(result: dict[str, Any]) -> tuple[str, str]:
         ("dossier", "dossier"),
         ("media", "media"),
         ("research", "research"),
+        ("search", "search"),
     ):
         value = result.get(key)
         if isinstance(value, dict) and isinstance(value.get("id"), str):
@@ -377,6 +427,21 @@ def dispatch_write(vault: Vault, command: str, args: argparse.Namespace) -> dict
         return vault.update_research(args.id, load_payload(args.data), args.expected_revision)
     if command == "delete-research":
         return vault.delete_research(args.id, args.expected_revision)
+    if command == "add-search":
+        return vault.create_search(
+            load_payload(args.data),
+            args.expected_revision,
+            allow_duplicate=bool(args.allow_duplicate),
+        )
+    if command == "update-search":
+        return vault.update_search(
+            args.id,
+            load_payload(args.data),
+            args.expected_revision,
+            allow_duplicate=bool(args.allow_duplicate),
+        )
+    if command == "delete-search":
+        return vault.delete_search(args.id, args.expected_revision)
     if command == "import-markdown":
         metadata = load_payload(args.data) if args.data is not None else {}
         return vault.import_markdown(
@@ -501,6 +566,33 @@ def main(argv: list[str] | None = None) -> int:
             print_json(vault.list_media())
         elif args.command == "list-research":
             print_json(vault.list_research())
+        elif args.command == "list-searches":
+            print_json(
+                vault.list_searches(
+                    subject_id=args.subject_id,
+                    provider=args.provider,
+                    outcome=args.outcome,
+                    query_key=args.query_key,
+                )
+            )
+        elif args.command == "get-search":
+            print_json(vault.get_search(args.id))
+        elif args.command == "search-searches":
+            print_json(vault.search_searches(args.query))
+        elif args.command == "search-coverage":
+            print_json(vault.search_coverage(args.person_id))
+        elif args.command == "find-search-duplicates":
+            print_json(
+                vault.find_search_duplicates(
+                    load_payload(args.data), exclude_id=args.exclude_id
+                )
+            )
+        elif args.command == "find-source-duplicates":
+            print_json(
+                vault.find_source_duplicates(
+                    load_payload(args.data), exclude_id=args.exclude_id
+                )
+            )
         elif args.command == "document":
             print_json(vault.get_dossier(args.id))
         elif args.command == "export-csv":
