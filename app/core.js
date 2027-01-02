@@ -34,6 +34,7 @@
   const LINK_STATUSES = new Set(["unknown", "alive", "dead", "changed"]);
   const LINK_REVIEW_MAX_AGE_DAYS = 365;
   const SNAPSHOT_TEXT_MAX_CHARS = 200000;
+  const MAX_CHANGED_WORDS = 80;
   const PRIVACY = new Set(["private", "family", "public"]);
   const ID_PATTERNS = {
     person: /^p_[A-Za-z0-9][A-Za-z0-9_-]*$/,
@@ -1500,17 +1501,154 @@
     return parsed.toISOString().slice(0, 10);
   }
 
+  function snapshotTokens(text) {
+    return String(text || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  }
+
+  function uniqueLimited(tokens, limit = MAX_CHANGED_WORDS) {
+    const seen = new Set();
+    const result = [];
+    for (const token of tokens) {
+      if (seen.has(token)) continue;
+      seen.add(token);
+      result.push(token);
+      if (result.length >= limit) break;
+    }
+    return result;
+  }
+
+  function compareSnapshotTexts(left, right) {
+    const leftText = String(left || "");
+    const rightText = String(right || "");
+    const result = {
+      comparable: Boolean(leftText.trim()) && Boolean(rightText.trim()),
+      changed: leftText !== rightText,
+      status: "unavailable",
+      leftTextLength: leftText.length,
+      rightTextLength: rightText.length,
+      addedWordCount: 0,
+      removedWordCount: 0,
+      addedWords: [],
+      removedWords: [],
+      addedText: "",
+      removedText: "",
+    };
+    if (!result.comparable) {
+      result.changed = false;
+      return result;
+    }
+    if (!result.changed) {
+      result.status = "unchanged";
+      return result;
+    }
+    const leftTokens = snapshotTokens(leftText);
+    const rightTokens = snapshotTokens(rightText);
+    const leftCounts = new Map();
+    const rightCounts = new Map();
+    for (const token of leftTokens) leftCounts.set(token, (leftCounts.get(token) || 0) + 1);
+    for (const token of rightTokens) rightCounts.set(token, (rightCounts.get(token) || 0) + 1);
+    const common = new Map();
+    for (const [token, count] of leftCounts) {
+      const matched = Math.min(count, rightCounts.get(token) || 0);
+      if (matched) common.set(token, matched);
+    }
+    const remaining = new Map(common);
+    const added = [];
+    for (const token of rightTokens) {
+      const count = remaining.get(token) || 0;
+      if (count > 0) remaining.set(token, count - 1);
+      else added.push(token);
+    }
+    const remainingLeft = new Map(common);
+    const removed = [];
+    for (const token of leftTokens) {
+      const count = remainingLeft.get(token) || 0;
+      if (count > 0) remainingLeft.set(token, count - 1);
+      else removed.push(token);
+    }
+    const addedWords = uniqueLimited(added);
+    const removedWords = uniqueLimited(removed);
+    return {
+      ...result,
+      status: "changed",
+      addedWordCount: added.length,
+      removedWordCount: removed.length,
+      addedWords,
+      removedWords,
+      addedText: addedWords.join(" "),
+      removedText: removedWords.join(" "),
+    };
+  }
+
+  function snapshotTimeline(index, sourceId) {
+    const source = (index.sources || []).find((item) => isObject(item) && item.id === sourceId);
+    if (!source) throw new Error("source not found: " + sourceId);
+    const ordered = (index.media || [])
+      .map((media, order) => ({ media, order }))
+      .filter(({ media }) =>
+        isObject(media) && media.role === "source_snapshot" && media.sourceId === sourceId
+      )
+      .sort((left, right) =>
+        String(left.media.capturedAt || "").localeCompare(String(right.media.capturedAt || "")) ||
+        left.order - right.order
+      );
+    const snapshots = ordered.map(({ media }) => ({
+      id: media.id || "",
+      title: media.title || "",
+      capturedAt: media.capturedAt || "",
+      captureMethod: media.captureMethod || "",
+      contentType: media.contentType || "",
+      textLength: String(media.extractedText || "").length,
+    }));
+    const comparisons = [];
+    for (let position = 1; position < ordered.length; position += 1) {
+      const left = ordered[position - 1].media;
+      const right = ordered[position].media;
+      comparisons.push({
+        fromId: left.id || "",
+        toId: right.id || "",
+        fromCapturedAt: left.capturedAt || "",
+        toCapturedAt: right.capturedAt || "",
+        ...compareSnapshotTexts(left.extractedText || "", right.extractedText || ""),
+      });
+    }
+    return {
+      sourceId,
+      sourceTitle: source.title || "",
+      snapshots,
+      comparisons,
+      latestChange: comparisons.length ? comparisons[comparisons.length - 1] : null,
+      changedSinceLastSnapshot: Boolean(comparisons.length && comparisons[comparisons.length - 1].changed),
+    };
+  }
+
+  function compareSnapshots(index, leftId, rightId) {
+    const byId = new Map((index.media || []).map((media) => [String(media.id || ""), media]));
+    const left = byId.get(leftId);
+    const right = byId.get(rightId);
+    if (!left || !right || left.role !== "source_snapshot" || right.role !== "source_snapshot") {
+      throw new Error("media not available for that snapshot");
+    }
+    return {
+      leftId,
+      rightId,
+      leftCapturedAt: left.capturedAt || "",
+      rightCapturedAt: right.capturedAt || "",
+      ...compareSnapshotTexts(left.extractedText || "", right.extractedText || ""),
+    };
+  }
+
   function linkReview(index, today = null) {
     const todayText = today == null ? todayIso() : String(today);
     const cutoff = shiftIsoDay(todayText, -LINK_REVIEW_MAX_AGE_DAYS);
     const snapshots = new Map();
-    for (const media of index.media || []) {
-      if (!isObject(media) || media.role !== "source_snapshot") continue;
+    (index.media || []).forEach((media, order) => {
+      if (!isObject(media) || media.role !== "source_snapshot") return;
       const sourceId = String(media.sourceId || "");
-      if (!sourceId) continue;
+      if (!sourceId) return;
       if (!snapshots.has(sourceId)) snapshots.set(sourceId, []);
-      snapshots.get(sourceId).push(media);
-    }
+      snapshots.get(sourceId).push({ media, order });
+    });
     const rows = [];
     for (const source of index.sources || []) {
       if (!isObject(source)) continue;
@@ -1519,7 +1657,12 @@
       const linkStatus = source.linkStatus || "unknown";
       const linkCheckedAt = String(source.linkCheckedAt || "").trim();
       const checkedValid = isValidIsoDay(linkCheckedAt);
-      const mediaItems = snapshots.get(String(source.id || "")) || [];
+      const mediaItems = (snapshots.get(String(source.id || "")) || [])
+        .sort((left, right) =>
+          String(left.media.capturedAt || "").localeCompare(String(right.media.capturedAt || "")) ||
+          left.order - right.order
+        )
+        .map((entry) => entry.media);
       const snapshotCount = mediaItems.length;
       const latestSnapshotAt = mediaItems.reduce(
         (latest, item) => {
@@ -1528,6 +1671,13 @@
         },
         "",
       );
+      let textChanged = false;
+      if (mediaItems.length >= 2) {
+        textChanged = Boolean(compareSnapshotTexts(
+          mediaItems[mediaItems.length - 2].extractedText || "",
+          mediaItems[mediaItems.length - 1].extractedText || "",
+        ).changed);
+      }
       const unchecked = !checkedValid || linkStatus === "unknown";
       const stale = checkedValid && linkCheckedAt < cutoff;
       const deadOrChanged = linkStatus === "dead" || linkStatus === "changed";
@@ -1540,10 +1690,11 @@
         unchecked,
         stale,
         deadOrChanged,
+        textChanged,
         snapshotCount,
         latestSnapshotAt,
         missingSnapshot: snapshotCount === 0,
-        needsAttention: unchecked || stale || deadOrChanged,
+        needsAttention: unchecked || stale || deadOrChanged || textChanged,
       });
     }
     const count = (predicate) => rows.filter(predicate).length;
@@ -1560,6 +1711,7 @@
         unchecked: count((row) => row.unchecked),
         stale: count((row) => row.stale),
         deadOrChanged: count((row) => row.deadOrChanged),
+        textChanged: count((row) => row.textChanged),
         withSnapshot: count((row) => row.snapshotCount > 0),
         withoutSnapshot: count((row) => row.missingSnapshot),
         needsAttention: count((row) => row.needsAttention),
@@ -2684,6 +2836,10 @@
     searchSnapshots,
     extractSnapshotText,
     SNAPSHOT_TEXT_MAX_CHARS,
+    compareSnapshotTexts,
+    snapshotTimeline,
+    compareSnapshots,
+    MAX_CHANGED_WORDS,
     findSourceDuplicates,
     safeUrl,
     renderMarkdown,

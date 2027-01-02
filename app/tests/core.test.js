@@ -897,3 +897,73 @@ test("searches extracted snapshot text with source and dossier filters", async (
   assert.equal(all.snapshots[0].id, "m_searchable");
   assert.equal(core.buildSearchIndex(fixture.index, fixture.files).snapshots.length, 1);
 });
+
+test("compares snapshot text and builds a source timeline", async () => {
+  const unchanged = core.compareSnapshotTexts("Synthetic page text", "Synthetic page text");
+  assert.equal(unchanged.changed, false);
+  assert.equal(unchanged.status, "unchanged");
+  const changed = core.compareSnapshotTexts(
+    "Synthetic old page text",
+    "Synthetic new page text extra"
+  );
+  assert.equal(changed.status, "changed");
+  assert.equal(changed.addedWordCount, 2);
+  assert.equal(changed.removedWordCount, 1);
+  assert.deepEqual(changed.addedWords, ["new", "extra"]);
+  assert.deepEqual(changed.removedWords, ["old"]);
+  const reordered = core.compareSnapshotTexts("one two", "two one");
+  assert.equal(reordered.changed, true);
+  assert.equal(reordered.addedWordCount, 0);
+  assert.equal(core.compareSnapshotTexts("", "text").status, "unavailable");
+  assert.equal(core.MAX_CHANGED_WORDS, 80);
+
+  const fixture = await makeFixture();
+  fixture.index.sources[0] = core.normalizeSource({
+    ...fixture.index.sources[0],
+    url: "https://example.test/source",
+    linkStatus: "alive",
+    linkCheckedAt: "2027-01-01",
+  });
+  const media = (id, text, capturedAt) => core.normalizeMedia({
+    id,
+    sourceId: "s_one",
+    title: "Snapshot " + capturedAt.slice(0, 10),
+    file: `media/${id}/snapshot.html`,
+    kind: "other",
+    role: "source_snapshot",
+    capturedAt,
+    captureMethod: "html_save",
+    extractedText: text,
+    contentType: "text/html",
+    contentHash: "sha256:" + "a".repeat(64),
+    sizeBytes: 1,
+  });
+  const first = media("m_first", "Synthetic old page text", "2027-01-01T10:00:00+00:00");
+  const second = media("m_second", "Synthetic new page text extra", "2027-02-01T10:00:00+00:00");
+  fixture.index.media = [second, first];
+  const timeline = core.snapshotTimeline(fixture.index, "s_one");
+  assert.deepEqual(timeline.snapshots.map((item) => item.id), ["m_first", "m_second"]);
+  assert.equal(timeline.comparisons.length, 1);
+  assert.equal(timeline.comparisons[0].changed, true);
+  assert.equal(timeline.comparisons[0].fromId, "m_first");
+  assert.equal(timeline.comparisons[0].toId, "m_second");
+  assert.equal(timeline.changedSinceLastSnapshot, true);
+  assert.equal(timeline.latestChange.status, "changed");
+  const direct = core.compareSnapshots(fixture.index, "m_first", "m_second");
+  assert.deepEqual(direct.addedWords, ["new", "extra"]);
+  assert.throws(() => core.snapshotTimeline(fixture.index, "s_missing"));
+  assert.throws(() => core.compareSnapshots(fixture.index, "m_first", "m_missing"));
+
+  const review = core.linkReview(fixture.index, "2027-01-02");
+  assert.equal(review.counts.textChanged, 1);
+  assert.equal(review.sources[0].textChanged, true);
+  assert.equal(review.sources[0].needsAttention, true);
+
+  fixture.index.media.push(media("m_third", "Synthetic new page text extra", "2027-03-01T10:00:00+00:00"));
+  const timeline2 = core.snapshotTimeline(fixture.index, "s_one");
+  assert.equal(timeline2.comparisons.length, 2);
+  assert.equal(timeline2.changedSinceLastSnapshot, false);
+  const review2 = core.linkReview(fixture.index, "2027-01-02");
+  assert.equal(review2.counts.textChanged, 0);
+  assert.equal(review2.sources[0].textChanged, false);
+});
