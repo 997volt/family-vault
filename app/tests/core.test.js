@@ -771,3 +771,67 @@ test("normalizes and validates source snapshot metadata and source link status",
   const source = core.normalizeSource({ title: "Synthetic source" });
   assert.equal(source.linkStatus, "unknown");
 });
+
+test("derives network-free link review and snapshot coverage", async () => {
+  const fixture = await makeFixture();
+  fixture.index.sources[0] = core.normalizeSource({
+    ...fixture.index.sources[0],
+    url: "https://example.test/source",
+    linkStatus: "alive",
+    linkCheckedAt: "2027-01-01",
+  });
+  fixture.index.media = [core.normalizeMedia({
+    id: "m_snapshot_review",
+    sourceId: "s_one",
+    title: "Synthetic snapshot",
+    file: "media/m_snapshot_review/snapshot.txt",
+    kind: "other",
+    role: "source_snapshot",
+    capturedAt: "2027-01-01T10:00:00+00:00",
+    captureMethod: "text_copy",
+    contentHash: "sha256:" + "a".repeat(64),
+    sizeBytes: 1,
+  })];
+  const fresh = core.linkReview(fixture.index, "2027-01-02");
+  assert.equal(fresh.counts.withUrl, 1);
+  assert.equal(fresh.counts.alive, 1);
+  assert.equal(fresh.counts.unchecked, 0);
+  assert.equal(fresh.counts.stale, 0);
+  assert.equal(fresh.counts.withSnapshot, 1);
+  assert.equal(fresh.counts.withoutSnapshot, 0);
+  assert.equal(fresh.counts.needsAttention, 0);
+  assert.equal(fresh.sources[0].snapshotCount, 1);
+  assert.equal(fresh.sources[0].latestSnapshotAt, "2027-01-01T10:00:00+00:00");
+
+  const stale = core.linkReview(fixture.index, "2028-01-02");
+  assert.equal(stale.cutoff, "2027-01-02");
+  assert.equal(stale.counts.stale, 1);
+  assert.equal(stale.sources[0].needsAttention, true);
+
+  fixture.index.sources[0] = core.normalizeSource({
+    ...fixture.index.sources[0],
+    url: "",
+    canonicalUrl: "https://example.test/canonical",
+    linkStatus: "dead",
+    linkCheckedAt: "2027-01-01",
+  });
+  fixture.index.media = [];
+  const dead = core.linkReview(fixture.index, "2027-01-02");
+  assert.equal(dead.sources[0].url, "https://example.test/canonical");
+  assert.equal(dead.counts.dead, 1);
+  assert.equal(dead.counts.deadOrChanged, 1);
+  assert.equal(dead.counts.withoutSnapshot, 1);
+  assert.equal(dead.counts.unchecked, 0);
+  assert.equal(dead.sources[0].needsAttention, true);
+
+  fixture.index.sources[0] = core.normalizeSource({
+    ...fixture.index.sources[0],
+    linkStatus: "unknown",
+    linkCheckedAt: "",
+  });
+  const unchecked = core.linkReview(fixture.index, "2027-01-02");
+  assert.equal(unchecked.counts.unknown, 1);
+  assert.equal(unchecked.counts.unchecked, 1);
+  assert.throws(() => core.linkReview(fixture.index, "2027-1-2"), /YYYY-MM-DD/);
+  assert.equal(core.LINK_REVIEW_MAX_AGE_DAYS, 365);
+});

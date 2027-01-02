@@ -32,6 +32,7 @@
   const MEDIA_ROLES = new Set(["attachment", "source_snapshot"]);
   const CAPTURE_METHODS = new Set(["browser_pdf", "browser_screenshot", "text_copy", "html_save", "manual_upload", "other"]);
   const LINK_STATUSES = new Set(["unknown", "alive", "dead", "changed"]);
+  const LINK_REVIEW_MAX_AGE_DAYS = 365;
   const PRIVACY = new Set(["private", "family", "public"]);
   const ID_PATTERNS = {
     person: /^p_[A-Za-z0-9][A-Za-z0-9_-]*$/,
@@ -1418,6 +1419,87 @@
     });
   }
 
+  function isValidIsoDay(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(value + "T00:00:00Z");
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  }
+
+  function shiftIsoDay(value, days) {
+    if (!isValidIsoDay(value)) throw new Error("today must be YYYY-MM-DD");
+    const parsed = new Date(value + "T00:00:00Z");
+    parsed.setUTCDate(parsed.getUTCDate() + days);
+    return parsed.toISOString().slice(0, 10);
+  }
+
+  function linkReview(index, today = null) {
+    const todayText = today == null ? todayIso() : String(today);
+    const cutoff = shiftIsoDay(todayText, -LINK_REVIEW_MAX_AGE_DAYS);
+    const snapshots = new Map();
+    for (const media of index.media || []) {
+      if (!isObject(media) || media.role !== "source_snapshot") continue;
+      const sourceId = String(media.sourceId || "");
+      if (!sourceId) continue;
+      if (!snapshots.has(sourceId)) snapshots.set(sourceId, []);
+      snapshots.get(sourceId).push(media);
+    }
+    const rows = [];
+    for (const source of index.sources || []) {
+      if (!isObject(source)) continue;
+      const url = String(source.url || source.canonicalUrl || "").trim();
+      if (!url) continue;
+      const linkStatus = source.linkStatus || "unknown";
+      const linkCheckedAt = String(source.linkCheckedAt || "").trim();
+      const checkedValid = isValidIsoDay(linkCheckedAt);
+      const mediaItems = snapshots.get(String(source.id || "")) || [];
+      const snapshotCount = mediaItems.length;
+      const latestSnapshotAt = mediaItems.reduce(
+        (latest, item) => {
+          const value = String(item.capturedAt || "");
+          return value > latest ? value : latest;
+        },
+        "",
+      );
+      const unchecked = !checkedValid || linkStatus === "unknown";
+      const stale = checkedValid && linkCheckedAt < cutoff;
+      const deadOrChanged = linkStatus === "dead" || linkStatus === "changed";
+      rows.push({
+        sourceId: source.id || "",
+        title: source.title || "",
+        url,
+        linkStatus,
+        linkCheckedAt,
+        unchecked,
+        stale,
+        deadOrChanged,
+        snapshotCount,
+        latestSnapshotAt,
+        missingSnapshot: snapshotCount === 0,
+        needsAttention: unchecked || stale || deadOrChanged,
+      });
+    }
+    const count = (predicate) => rows.filter(predicate).length;
+    return {
+      today: todayText,
+      cutoff,
+      maxAgeDays: LINK_REVIEW_MAX_AGE_DAYS,
+      counts: {
+        withUrl: rows.length,
+        unknown: count((row) => row.linkStatus === "unknown"),
+        alive: count((row) => row.linkStatus === "alive"),
+        dead: count((row) => row.linkStatus === "dead"),
+        changed: count((row) => row.linkStatus === "changed"),
+        unchecked: count((row) => row.unchecked),
+        stale: count((row) => row.stale),
+        deadOrChanged: count((row) => row.deadOrChanged),
+        withSnapshot: count((row) => row.snapshotCount > 0),
+        withoutSnapshot: count((row) => row.missingSnapshot),
+        needsAttention: count((row) => row.needsAttention),
+      },
+      sources: rows,
+    };
+  }
+
   function findSourceDuplicates(index, candidate, excludeId = null) {
     const normalized = normalizeSource(candidate);
     const provider = foldSearchText(normalized.provider);
@@ -2272,6 +2354,7 @@
     MEDIA_ROLES,
     CAPTURE_METHODS,
     LINK_STATUSES,
+    LINK_REVIEW_MAX_AGE_DAYS,
     TREE_CARD_WIDTH,
     TREE_CARD_HEIGHT,
     TREE_HGAP,
@@ -2303,6 +2386,7 @@
     buildSearchIndex,
     findFreshSearchDuplicates,
     searchCoverage,
+    linkReview,
     findSourceDuplicates,
     safeUrl,
     renderMarkdown,
