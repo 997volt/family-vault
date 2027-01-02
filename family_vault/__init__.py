@@ -10,7 +10,8 @@ Phase 7 adds privacy-filtered exports, agent profiles, history helpers and CSV/G
 Phase 8 adds structured export, backup packages and retry-safe import foundations.
 Phase 9 adds the private research search ledger, derived coverage and source deduplication fields.
 Phase 10 adds source snapshots linked through media, capture metadata and link status on sources.
+Phase 11 adds a derived, network-free link and snapshot review API.
 This package deliberately contains no user data.
 """
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
