@@ -14,7 +14,10 @@ from .schema import (
     EVENT_TYPES,
     HASH_RE,
     ID_PATTERNS,
+    LINK_STATUSES,
     MEDIA_KINDS,
+    MEDIA_ROLES,
+    CAPTURE_METHODS,
     PARENT_QUALIFIER,
     PRIVACY,
     RESEARCH_STATUS,
@@ -431,6 +434,24 @@ def _check_files(
             warnings.append(f"orphan dossier file: {relative}")
 
 
+def _check_iso_timestamp(value: Any, label: str, errors: list[str]) -> None:
+    if not isinstance(value, str):
+        errors.append(f"{label}: expected a string")
+        return
+    if not value.strip():
+        return
+    text = value.strip().replace("Z", "+00:00")
+    try:
+        _datetime.datetime.fromisoformat(text)
+        return
+    except ValueError:
+        pass
+    try:
+        _datetime.date.fromisoformat(text)
+    except ValueError:
+        errors.append(f"{label}: expected ISO date or timestamp")
+
+
 def _check_media_record(
     media: dict[str, Any],
     label: str,
@@ -443,6 +464,22 @@ def _check_media_record(
     _check_enum(media.get("kind"), MEDIA_KINDS, f"{label}.kind", errors)
     _check_string(media.get("description"), f"{label}.description", errors)
     _check_enum(media.get("privacy"), PRIVACY, f"{label}.privacy", errors)
+    _check_enum(media.get("role"), MEDIA_ROLES, f"{label}.role", errors)
+    for field in ("capturedUrl", "captureNote"):
+        _check_string(media.get(field), f"{label}.{field}", errors)
+    _check_string(media.get("capturedAt"), f"{label}.capturedAt", errors)
+    _check_iso_timestamp(media.get("capturedAt"), f"{label}.capturedAt", errors)
+    capture_method = media.get("captureMethod")
+    _check_string(capture_method, f"{label}.captureMethod", errors)
+    if isinstance(capture_method, str) and capture_method:
+        _check_enum(capture_method, CAPTURE_METHODS, f"{label}.captureMethod", errors)
+    if media.get("role") == "source_snapshot":
+        if not media.get("sourceId"):
+            errors.append(f"{label}.sourceId: a source snapshot requires a source")
+        if not str(media.get("capturedAt") or "").strip():
+            errors.append(f"{label}.capturedAt: a source snapshot requires capture date")
+        if not str(capture_method or "").strip():
+            errors.append(f"{label}.captureMethod: a source snapshot requires capture method")
     for field, allowed in (
         ("dossierId", dossier_ids),
         ("personId", person_ids),
@@ -647,8 +684,11 @@ def validate_index(
             "externalId",
             "canonicalUrl",
             "sourceType",
+            "linkCheckedAt",
         ):
             _check_string(source.get(field), f"{label}.{field}", errors)
+        _check_enum(source.get("linkStatus"), LINK_STATUSES, f"{label}.linkStatus", errors)
+        _check_review_date(source.get("linkCheckedAt"), f"{label}.linkCheckedAt", errors)
 
     for person in people:
         label = f"person {person.get('id')}"

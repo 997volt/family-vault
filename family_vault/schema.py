@@ -39,6 +39,11 @@ RESEARCH_STATUS = frozenset({"open", "in_progress", "resolved", "rejected"})
 SEARCH_OUTCOMES = frozenset({"found", "no_match", "partial", "blocked", "error"})
 SEARCH_SCOPES = frozenset({"person", "family", "place", "collection"})
 SEARCH_PERFORMED_BY = frozenset({"user", "agent", "unknown"})
+MEDIA_ROLES = frozenset({"attachment", "source_snapshot"})
+CAPTURE_METHODS = frozenset(
+    {"browser_pdf", "browser_screenshot", "text_copy", "html_save", "manual_upload", "other"}
+)
+LINK_STATUSES = frozenset({"unknown", "alive", "dead", "changed"})
 PRIVACY = frozenset({"private", "family", "public"})
 
 ID_PATTERNS = {
@@ -236,6 +241,8 @@ def normalize_source(value: Any) -> dict[str, Any]:
         "sourceType",
     ):
         out[field] = str(out.get(field) or "")
+    out["linkStatus"] = out.get("linkStatus") or "unknown"
+    out["linkCheckedAt"] = str(out.get("linkCheckedAt") or "")
     return out
 
 
@@ -273,6 +280,9 @@ def normalize_media(value: Any) -> dict[str, Any]:
     out["kind"] = out.get("kind") or "other"
     out["description"] = str(out.get("description") or "")
     out["privacy"] = out.get("privacy") or "private"
+    out["role"] = out.get("role") or "attachment"
+    for field in ("capturedAt", "capturedUrl", "captureMethod", "captureNote"):
+        out[field] = str(out.get(field) or "")
     out["contentType"] = str(out.get("contentType") or "")
     out["contentHash"] = str(out.get("contentHash") or "")
     size = out.get("sizeBytes")
