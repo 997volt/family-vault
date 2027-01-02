@@ -1712,3 +1712,43 @@ button.small {
   overflow: auto;
   white-space: pre-wrap;
 }
+
+.snapshot-timeline {
+  margin-top: 12px;
+}
+
+.snapshot-timeline h4 {
+  margin: 0 0 8px;
+}
+
+.snapshot-change {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 7px 0;
+  background: var(--panel-soft);
+}
+
+.snapshot-change-changed {
+  border-color: #eed9a8;
+  background: var(--warn-soft);
+}
+
+.snapshot-change-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.snapshot-change-count {
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.snapshot-change-text {
+  margin-top: 5px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

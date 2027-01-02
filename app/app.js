@@ -1858,6 +1858,46 @@
     </section>`;
   }
 
+  function renderSnapshotTimeline(sourceId) {
+    let timeline;
+    try {
+      timeline = Core.snapshotTimeline(state.vault.index, sourceId);
+    } catch (error) {
+      return "";
+    }
+    if (!timeline.comparisons.length) return "";
+    const labels = {
+      changed: "Zmiana treści",
+      unchanged: "Bez zmian w tekście",
+      unavailable: "Brak tekstu do porównania",
+    };
+    const rows = timeline.comparisons.map((comparison) => {
+      const status = comparison.status || "unavailable";
+      const counts = status === "changed"
+        ? `<span class="snapshot-change-count">+${comparison.addedWordCount} / −${comparison.removedWordCount} słów</span>`
+        : "";
+      const added = comparison.addedText
+        ? `<div class="snapshot-change-text"><strong>Dodane słowa:</strong> ${esc(comparison.addedText)}</div>`
+        : "";
+      const removed = comparison.removedText
+        ? `<div class="snapshot-change-text"><strong>Usunięte słowa:</strong> ${esc(comparison.removedText)}</div>`
+        : "";
+      return `<div class="snapshot-change snapshot-change-${esc(status)}">
+        <div class="snapshot-change-head">
+          <strong>${esc(labels[status] || status)}</strong>
+          ${counts}
+          <span class="muted">${esc(comparison.fromCapturedAt || "?")} → ${esc(comparison.toCapturedAt || "?")}</span>
+        </div>
+        ${added}
+        ${removed}
+      </div>`;
+    }).join("");
+    return `<div class="snapshot-timeline">
+      <h4>Historia zmian (${timeline.snapshots.length} ${plural(timeline.snapshots.length, "kopia", "kopie", "kopii")})</h4>
+      ${rows}
+    </div>`;
+  }
+
   function renderSourceSnapshotsSection(sourceId) {
     const source = state.vault.maps.sources.get(sourceId);
     const snapshots = (state.vault.index.media || [])
@@ -1891,6 +1931,7 @@
     return `<section class="inspector-section">
       <h3>Kopie źródła</h3>
       ${rows || '<span class="muted">Brak kopii źródła.</span>'}
+      ${renderSnapshotTimeline(sourceId)}
       <p class="field-note">Kopia to załącznik do źródła. Aplikacja nie pobiera stron — plik dodajesz świadomie z przeglądarki lub zewnętrznego narzędzia.</p>
       <div class="inline-actions">
         <button type="button" class="small" data-action="add-source-snapshot" data-source-id="${esc(sourceId)}">Dodaj kopię źródła</button>
@@ -3854,6 +3895,7 @@
       `<span class="chip">linki: ${counts.withUrl}</span>`,
       `<span class="chip">bez kopii: ${counts.withoutSnapshot}</span>`,
       counts.deadOrChanged ? `<span class="chip chip-warn">martwe/zmienione: ${counts.deadOrChanged}</span>` : "",
+      counts.textChanged ? `<span class="chip chip-warn">zmieniona treść kopii: ${counts.textChanged}</span>` : "",
       counts.unchecked ? `<span class="chip chip-warn">bez sprawdzenia: ${counts.unchecked}</span>` : "",
       counts.stale ? `<span class="chip chip-warn">przeterminowane: ${counts.stale}</span>` : "",
     ].filter(Boolean).join("");
@@ -3873,7 +3915,9 @@
         <div class="link-review-list">${rows}</div>
       </details>`;
     };
-    const critical = review.sources.filter((row) => row.deadOrChanged || row.unchecked || row.stale);
+    const critical = review.sources.filter(
+      (row) => row.deadOrChanged || row.textChanged || row.unchecked || row.stale
+    );
     const missing = review.sources.filter((row) => row.missingSnapshot);
     const groups = [
       group("Martwe, zmienione lub do sprawdzenia", critical, (row) => {
@@ -3881,6 +3925,7 @@
           LINK_STATUS_PL[row.linkStatus] || row.linkStatus,
           row.linkCheckedAt || "brak daty sprawdzenia",
           row.stale ? "termin przeglądu minął" : "",
+          row.textChanged ? "treść kopii zmieniła się od poprzedniej" : "",
           row.snapshotCount ? `${row.snapshotCount} ${plural(row.snapshotCount, "kopia", "kopie", "kopii")}` : "brak kopii",
         ];
         return parts.filter(Boolean).join(" · ");
