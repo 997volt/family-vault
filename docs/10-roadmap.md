@@ -14,6 +14,7 @@
 - **Faza 9 — dziennik kwerend badawczych:** zakończona. Szczegóły: [12-research-ledger.md](12-research-ledger.md), [ADR 0013](decisions/0013-research-search-ledger.md).
 - **Faza 10 — kopie źródeł internetowych:** zakończona. Szczegóły: [13-source-snapshots.md](13-source-snapshots.md), [ADR 0014](decisions/0014-source-snapshots.md).
 - **Faza 11 — lokalny przegląd linków i kopii:** zakończona. Szczegóły: [14-link-review.md](14-link-review.md), [ADR 0015](decisions/0015-link-review.md).
+- **Faza 12 — przeszukiwalne kopie źródeł:** zakończona. Szczegóły: [15-searchable-snapshots.md](15-searchable-snapshots.md), [ADR 0016](decisions/0016-searchable-snapshots.md).
 - **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów i multimediów, szyfrowanie (odroczone).
 
 ## Faza 1 — fundament danych (zakończona)
@@ -196,6 +197,22 @@ Zrealizowany zakres:
 Testy: `tests/test_snapshot_schema.py`, `tests/test_source_snapshots.py` oraz testy JS w `app/tests/core.test.js`.
 
 Poza zakresem: automatyczne pobieranie stron, headless browser, scrapowanie, obchodzenie paywalli, OCR i nowa top-level encja `snapshots`.
+
+## Faza 12 — przeszukiwalne kopie źródeł (zakończona)
+
+> **Status:** zrealizowane. Opis: [15-searchable-snapshots.md](15-searchable-snapshots.md); decyzje: [ADR 0016](decisions/0016-searchable-snapshots.md).
+
+Cel: umożliwić wyszukiwanie fraz w treści zapisanych kopii źródeł, bez sieci i bez zewnętrznych bibliotek.
+
+Zrealizowany zakres:
+
+- `media.extractedText` jako pochodny tekst HTML/PDF/tekst, normalizowany i ograniczony do 200 000 znaków; plik i hash bez zmian,
+- automatyczna ekstrakcja przy imporcie kopii + backfill `extract-snapshots`/`extract_snapshots` i przycisk w inspektorze źródła,
+- `Vault.search_snapshots`, `Core.searchSnapshots`, CLI `search-snapshots` i MCP `search_snapshots` z filtrami źródła/dossier,
+- `search_all`/`searchAll` zwracają sekcję `snapshots`; UI pokazuje grupę **Kopie źródeł** i podgląd tekstu kopii,
+- `--hide-private` i filtry eksportu obejmują tekst pochodny; brak żądań sieciowych.
+
+Testy: `tests/test_snapshot_text.py`, `tests/test_snapshot_search.py` oraz testy JS w `app/tests/core.test.js`.
 
 ## Faza 11 — lokalny przegląd linków i kopii (zakończona)
 

@@ -186,6 +186,7 @@ Dwa warianty w jednej tablicy:
   "capturedUrl": "",
   "captureMethod": "",
   "captureNote": "",
+  "extractedText": "",
   "contentType": "image/png",
   "contentHash": "sha256:...",
   "sizeBytes": 0,
@@ -201,6 +202,7 @@ Dwa warianty w jednej tablicy:
 - `role`: `attachment` (domyślnie) lub `source_snapshot` (kopia źródła). Kopia źródła wymaga `sourceId`, `capturedAt` i `captureMethod`.
 - `capturedAt` to ISO 8601; `captureMethod`: `browser_pdf`, `browser_screenshot`, `text_copy`, `html_save`, `manual_upload`, `other`. `capturedUrl` i `captureNote` są opcjonalne.
 - `captureNote` może przechowywać link do archiwum zewnętrznego lub informacje o stanie strony (logowanie, viewport, język). Aplikacja nie pobiera stron sama.
+- `extractedText` (Faza 12) to tekst pochodny wyodrębniony z kopii (HTML/PDF/tekst), normalizowany i ograniczony do 200 000 znaków. Nie zmienia pliku ani `contentHash`. Jest objęty wyszukiwaniem i dziedziczy prywatność media.
 - Usunięcie źródła usuwa jego kopie z indeksu i plików po zapisaniu ich do `backups/media`; zwykłe media tracą tylko `sourceId`.
 
 ### 2.7. Pytania i hipotezy

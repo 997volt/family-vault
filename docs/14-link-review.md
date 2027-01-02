@@ -51,4 +51,5 @@ Próg 365 dni jest stałą `LINK_REVIEW_MAX_AGE_DAYS`; dzień odniesienia można
 - [07-privacy-and-security.md](07-privacy-and-security.md)
 - [10-roadmap.md](10-roadmap.md)
 - [13-source-snapshots.md](13-source-snapshots.md)
+- [15-searchable-snapshots.md](15-searchable-snapshots.md)
 - [ADR 0014 — kopie źródeł](decisions/0014-source-snapshots.md)

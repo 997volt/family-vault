@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 11:** UI i CLI/MCP obsługują edycję, import/eksport, media i kopie źródeł, badania, dziennik kwerend, przegląd linków, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
+> **Stan Phase 12:** UI i CLI/MCP obsługują edycję, import/eksport, media i kopie źródeł, badania, dziennik kwerend, przegląd linków, wyszukiwanie tekstu kopii, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
 
 ## 1. Model prywatności
 
@@ -153,6 +153,7 @@ Te elementy nie są częścią pierwszej implementacji i wymagają osobnych decy
 - `--hide-private` ukrywa prywatne dokumenty, media (w tym kopie źródeł) i wpisy dziennika kwerend oraz blokuje ich zapis. To filtr aplikacji, nie szyfrowanie; użytkownik z dostępem do plików nadal widzi dane na dysku.
 - Kopie źródeł są media domyślnie `private`; ZIP `public`/`family` je pomija. UI nie renderuje aktywnego HTML/SVG/XML — takie pliki są do pobrania. Aplikacja nie pobiera stron i nie omija logowania, paywalli ani captcha.
 - Przegląd linków (`link-review`/`get_link_review`/panel UI) jest wyliczany bez sieci z pól `linkStatus`/`linkCheckedAt` i kopii. `--hide-private` ukrywa prywatne kopie, więc w tym trybie źródła z prywatną kopią mogą wyglądać na nieposiadające kopii — to zamierzone zawężenie widoku.
+- `extractedText` jest danymi pochodnymi kopii i dziedziczy jej prywatność: `--hide-private` usuwa prywatne kopie z wyników wyszukiwania, a `extract_snapshots` pomija ukryte media. Eksport `public`/`family` nie zawiera tekstu pominiętych kopii. Ekstrakcja nie wykonuje żądań sieciowych; wynik jest escapowany w UI.
 - Historia kopii jest sesyjna w UI (do 25 stanów), a trwałe kopie leżą w `backups/`; przywracanie z UI zapisuje się dopiero przez **Zapisz**.
 
 

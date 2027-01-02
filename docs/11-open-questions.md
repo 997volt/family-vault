@@ -142,3 +142,16 @@ Szczegóły: [14-link-review.md](14-link-review.md), decyzje: [ADR 0015](decisio
 | Czy przegląd sprawdza sieć? | Nie; opiera się wyłącznie na ręcznych deklaracjach i lokalnych kopiach. |
 | Jak działa `--hide-private`? | Ukrywa prywatne kopie, więc liczenie `snapshotCount` obejmuje tylko widoczne media. |
 
+## 13. Przeszukiwalne kopie źródeł (Faza 12 — rozstrzygnięte)
+
+Szczegóły: [15-searchable-snapshots.md](15-searchable-snapshots.md), decyzje: [ADR 0016](decisions/0016-searchable-snapshots.md).
+
+| Pytanie | Decyzja wdrożona |
+|---|---|
+| Gdzie trzymać wyodrębniony tekst? | Pole `media.extractedText` w indeksie; brak nowej encji/pliku, limit 200 000 znaków. |
+| Czy zmieniać plik i hash kopii? | Nie; tekst jest danymi pochodnymi, plik, `contentHash` i `sizeBytes` pozostają nietknięte. |
+| Jakie formaty? | HTML, tekst i heurystycznie PDF (FlateDecode/operatory tekstowe); brak OCR i pełnych map fontów. |
+| Co z istniejącymi kopiami? | `extract-snapshots`/`extract_snapshots` lub przycisk w inspektorze źródła. |
+| Jak wyszukiwać? | `search_snapshots`/`searchSnapshots` z opcjonalnym źródłem/dossier; `search_all`/`searchAll` mają sekcję `snapshots`; UI grupa **Kopie źródeł**. |
+| Prywatność? | Tekst dziedziczy prywatność media; `--hide-private` i filtry eksportu działają jak dla kopii. |
+

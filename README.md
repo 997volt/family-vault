@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–11 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, source snapshots for link rot and a network-free link/snapshot review. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
+**Status: Phases 1–12 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, source snapshots for link rot, a network-free link/snapshot review and searchable snapshot text. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -124,6 +124,14 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - `Vault.link_review`, CLI `link-review`, MCP `get_link_review`, JS `Core.linkReview`,
 - panel **Przegląd linków** w zakładce **Źródła** z podsumowaniem i listami; kliknięcie otwiera inspektor źródła,
 - brak nowych pól, migracji i żądań sieciowych; `--hide-private` wpływa na widoczność liczenia kopii.
+
+### Faza 12 — przeszukiwalne kopie źródeł (zakończona)
+
+- `media.extractedText` — pochodny tekst HTML/PDF/tekst, normalizowany i ograniczony do 200 000 znaków; plik, `contentHash` i `sizeBytes` bez zmian,
+- ekstrakcja przy imporcie kopii, backfill `extract-snapshots`/`extract_snapshots` i przycisk **Wyodrębnij tekst kopii**,
+- wyszukiwanie `search-snapshots`, MCP `search_snapshots`, JS `Core.searchSnapshots` i sekcja `snapshots` w globalnym wyszukiwaniu,
+- UI: grupa **Kopie źródeł** w wynikach wyszukiwania i podgląd tekstu w inspektorze źródła,
+- `--hide-private` i filtry eksportu obejmują tekst pochodny; brak nowych połączeń sieciowych.
 
 ### Jeszcze nie ma
 
@@ -280,6 +288,7 @@ Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write` albo profilu `
 12. [Dziennik kwerend badawczych](docs/12-research-ledger.md)
 13. [Kopie źródeł internetowych](docs/13-source-snapshots.md)
 14. [Przegląd linków i kopii źródeł](docs/14-link-review.md)
+15. [Przeszukiwalne kopie źródeł](docs/15-searchable-snapshots.md)
 
 Decyzje architektoniczne:
 
@@ -298,6 +307,7 @@ Decyzje architektoniczne:
 - [ADR 0013 — dziennik kwerend badawczych](docs/decisions/0013-research-search-ledger.md)
 - [ADR 0014 — kopie źródeł internetowych jako media](docs/decisions/0014-source-snapshots.md)
 - [ADR 0015 — lokalny przegląd linków i kopii źródeł](docs/decisions/0015-link-review.md)
+- [ADR 0016 — przeszukiwalne kopie źródeł](docs/decisions/0016-searchable-snapshots.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -305,7 +315,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–11: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend, przegląd linków.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–12: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend, przegląd linków, wyszukiwanie tekstu kopii.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

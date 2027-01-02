@@ -1,6 +1,6 @@
 # Dostęp agentów AI — MCP i CLI
 
-> **Stan Phase 11:** CLI i MCP obsługują odczyt, zapis, import, eksport CSV/GEDCOM, media i kopie źródeł, badania, dziennik kwerend, przegląd linków, profile i ukrywanie prywatnych rekordów. Domyślnie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest obsługiwany przez CLI/UI, bo MCP nie przyjmuje ścieżek plików.
+> **Stan Phase 12:** CLI i MCP obsługują odczyt, zapis, import, eksport CSV/GEDCOM, media i kopie źródeł, badania, dziennik kwerend, przegląd linków, wyszukiwanie tekstu kopii, profile i ukrywanie prywatnych rekordów. Domyślnie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest obsługiwany przez CLI/UI, bo MCP nie przyjmuje ścieżek plików.
 
 ## 1. Zasady
 
@@ -112,6 +112,7 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `export_csv`, `export_gedcom` | Eksport CSV osób/relacji/źródeł oraz podstawowego GEDCOM. |
 | `get_dossier` | Metadane + treść dokumentu Markdown. |
 | `search_dossiers` | Wyszukiwanie w tytułach i treści dokumentów. |
+| `search_snapshots` | Wyszukiwanie w wyodrębnionym tekście kopii źródeł; opcjonalne `sourceId`/`dossierId`. |
 | `validate_vault` | Raport błędów i ostrzeżeń. |
 | `search_all` | Wyszukiwanie osób, wydarzeń, źródeł i dokumentów. |
 | `export_index` | Zwraca surowy indeks JSON (diagnostyka/eksport). |
@@ -127,12 +128,12 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `create_dossier`, `update_dossier`, `delete_dossier` | CRUD dokumentu z plikiem Markdown; usunięcie dokumentu usuwa też jego media, zostawiając kopie w `backups/`. |
 | `import_markdown` | Import treści Markdown jako nowy dokument; tytuł z `data` lub pierwszego H1. |
 | `import_index` | Świadoma podmiana indeksu z walidacją; pliki dokumentów muszą istnieć. |
-| `import_media`, `delete_media` | Import mediów z base64 / usuwanie z kopią; pliki trafiają do `media/`. `data.role: "source_snapshot"` zapisuje kopię źródła z metadanymi (`sourceId`, `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`). |
+| `import_media`, `delete_media`, `extract_snapshots` | Import mediów z base64 / usuwanie z kopią; pliki trafiają do `media/`. `data.role: "source_snapshot"` zapisuje kopię źródła z metadanymi (`sourceId`, `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`); import automatycznie wyodrębnia `extractedText`. `extract_snapshots` uzupełnia tekst starszych kopii. |
 | `add_research`, `update_research`, `delete_research` | CRUD pytań badawczych i hipotez. |
 | `add_search`, `update_search`, `delete_search` | Dziennik kwerend; świeży duplikat wymaga `retryOf` lub `allowDuplicate`. |
 | `import_csv`, `import_gedcom` | Import osób/relacji/źródeł z CSV oraz podstawowych osób i relacji z GEDCOM; CSV raportuje błędne wiersze. |
 
-Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. `add_search` i `update_search` przyjmują też `allowDuplicate`. `import_media` przyjmuje metadane kopii źródła w `data` (rola `source_snapshot`); przy brakujących wartościach uzupełnia `capturedAt`, `captureMethod` i `capturedUrl`. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane. CLI udostępnia odpowiedniki `add-search`, `update-search`, `delete-search` (z `--allow-duplicate`) oraz odczyt `link-review` (z opcjonalnym `--today`), `list-searches`, `get-search`, `search-searches`, `search-coverage`, `find-search-duplicates`, `find-source-duplicates`.
+Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. `add_search` i `update_search` przyjmują też `allowDuplicate`. `import_media` przyjmuje metadane kopii źródła w `data` (rola `source_snapshot`); przy brakujących wartościach uzupełnia `capturedAt`, `captureMethod` i `capturedUrl`. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane. CLI udostępnia odpowiedniki `add-search`, `update-search`, `delete-search` (z `--allow-duplicate`) oraz odczyt `link-review` (z opcjonalnym `--today`), `search-snapshots` (z `--source`/`--dossier`), `list-searches`, `get-search`, `search-searches`, `search-coverage`, `find-search-duplicates`, `find-source-duplicates`, a także zapis `extract-snapshots`.
 
 ### 3.3. Profile uprawnień
 
