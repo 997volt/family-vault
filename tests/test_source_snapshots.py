@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import base64
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
+from family_vault.archive import export_vault_zip
 from family_vault.storage import Vault, VaultError
 
 from tests.helpers import SAMPLE_CONTENT, sample_index
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def make_sample_vault(root: Path) -> Vault:
@@ -155,6 +163,120 @@ class SourceSnapshotStorageTests(unittest.TestCase):
             self.assertEqual(updated["source"]["linkStatus"], "dead")
             self.assertEqual(updated["source"]["linkCheckedAt"], "2027-01-01")
             self.assertTrue(vault.validate()["ok"])
+
+
+    def test_snapshot_is_omitted_from_public_exports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            snapshot = vault.import_media_bytes(
+                b"snapshot bytes",
+                "snapshot.txt",
+                {
+                    "sourceId": "s_one",
+                    "role": "source_snapshot",
+                    "capturedAt": "2027-01-01T10:00:00+00:00",
+                    "captureMethod": "text_copy",
+                },
+            )["media"]
+            public_zip = root / "public.zip"
+            exported = export_vault_zip(vault, public_zip, privacy="public")
+            self.assertEqual(exported["omitted"]["media"], [snapshot["id"]])
+            with zipfile.ZipFile(public_zip) as archive:
+                public_index = json.loads(archive.read("family-vault.json"))
+                self.assertEqual(public_index["media"], [])
+            private_zip = root / "private.zip"
+            private_export = export_vault_zip(vault, private_zip, privacy="private")
+            self.assertEqual(private_export["omitted"]["media"], [])
+            with zipfile.ZipFile(private_zip) as archive:
+                private_index = json.loads(archive.read("family-vault.json"))
+                self.assertEqual([item["id"] for item in private_index["media"]], [snapshot["id"]])
+
+    def test_cli_and_mcp_import_source_snapshot_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            source_file = root / "snapshot.txt"
+            source_file.write_bytes(b"synthetic snapshot")
+            cli = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "family_vault",
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                    "import-media",
+                    "--file",
+                    str(source_file),
+                    "--data",
+                    json.dumps(
+                        {
+                            "sourceId": "s_one",
+                            "role": "source_snapshot",
+                            "captureMethod": "text_copy",
+                            "capturedAt": "2027-01-01T10:00:00+00:00",
+                        }
+                    ),
+                ],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+            self.assertEqual(cli.returncode, 0, cli.stderr)
+            imported = json.loads(cli.stdout)["media"]
+            self.assertEqual(imported["role"], "source_snapshot")
+            self.assertEqual(imported["captureMethod"], "text_copy")
+
+            payload = b"mcp snapshot"
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "import_media",
+                        "arguments": {
+                            "filename": "mcp-snapshot.txt",
+                            "contentBase64": base64.b64encode(payload).decode("ascii"),
+                            "data": {
+                                "sourceId": "s_one",
+                                "role": "source_snapshot",
+                                "captureMethod": "text_copy",
+                                "capturedAt": "2027-01-01T11:00:00+00:00",
+                            },
+                        },
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "list_media", "arguments": {}},
+                },
+            ]
+            mcp = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "family_vault_mcp.py"),
+                    "--vault",
+                    str(vault.root),
+                    "--allow-write",
+                ],
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
+                text=True,
+                capture_output=True,
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(mcp.returncode, 0, mcp.stderr)
+            responses = [json.loads(line) for line in mcp.stdout.splitlines() if line.strip()]
+            by_id = {response["id"]: response for response in responses}
+            self.assertFalse(by_id[1]["result"]["isError"])
+            listed = json.loads(by_id[2]["result"]["content"][0]["text"])
+            self.assertEqual({item["role"] for item in listed}, {"source_snapshot"})
+            self.assertTrue(vault.validate()["ok"], vault.validate())
 
 
 if __name__ == "__main__":
