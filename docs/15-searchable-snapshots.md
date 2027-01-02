@@ -37,7 +37,7 @@ Wykorzystać kopie źródeł (Faza 10) w wyszukiwaniu: użytkownik ma znaleźć 
 - `extractedText` dziedziczy prywatność media; `--hide-private` ukrywa prywatne kopie i ich tekst w wynikach wyszukiwania oraz pomija je przy `extract_snapshots`.
 - Eksport `public`/`family` pomija prywatne media, więc nie eksportuje też ich wyodrębnionego tekstu.
 - Wyszukiwanie nie wykonuje żadnych żądań sieciowych; wyodrębniony tekst jest pokazywany wyłącznie po escapowaniu w UI.
-- Brak OCR i automatycznego diffu treści — to nadal przyszłe rozszerzenia.
+- Brak OCR; porównywanie treści kopii opisuje Faza 13 ([16-snapshot-timeline.md](16-snapshot-timeline.md)).
 
 ## 6. Kryteria wyjścia
 
@@ -57,5 +57,6 @@ Wykorzystać kopie źródeł (Faza 10) w wyszukiwaniu: użytkownik ma znaleźć 
 - [09-testing-and-acceptance.md](09-testing-and-acceptance.md)
 - [10-roadmap.md](10-roadmap.md)
 - [13-source-snapshots.md](13-source-snapshots.md)
+- [16-snapshot-timeline.md](16-snapshot-timeline.md)
 - [ADR 0014 — kopie źródeł](decisions/0014-source-snapshots.md)
 - [ADR 0016 — przeszukiwalne kopie](decisions/0016-searchable-snapshots.md)

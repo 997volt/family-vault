@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–12 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, source snapshots for link rot, a network-free link/snapshot review and searchable snapshot text. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
+**Status: Phases 1–13 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, source snapshots for link rot, a network-free link/snapshot review, searchable snapshot text and a snapshot timeline with text-change review. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -133,12 +133,20 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - UI: grupa **Kopie źródeł** w wynikach wyszukiwania i podgląd tekstu w inspektorze źródła,
 - `--hide-private` i filtry eksportu obejmują tekst pochodny; brak nowych połączeń sieciowych.
 
+### Faza 13 — oś czasu kopii i przegląd zmian (zakończona)
+
+- porównanie kolejnych kopii źródła po `extractedText`: status `changed`/`unchanged`/`unavailable`, liczniki i ograniczone listy dodanych/usuniętych słów,
+- `Vault.source_snapshot_timeline`/`Core.snapshotTimeline`, `compare_snapshots`/`compareSnapshots`, CLI `snapshot-timeline`/`compare-snapshots` i MCP `get_snapshot_timeline`/`compare_snapshots`,
+- flaga `textChanged` w przeglądzie linków i panelu **Przegląd linków**,
+- UI **Historia zmian** w inspektorze źródła; `--hide-private` pomija prywatne kopie,
+- brak nowych pól, migracji, żądań sieciowych i zmian w plikach kopii.
+
 ### Jeszcze nie ma
 
 - pełnej historii kopii w trybie ZIP (backupy nie są częścią ZIP-a),
 - szyfrowania w aplikacji (decyzja: na tym etapie brak),
 - dalszych testów wydajnościowych na naprawdę dużych vaultach i mediach,
-- OCR i automatycznego porównywania treści kopii źródeł.
+- OCR oraz porównywania semantycznego/kontekstowego kopii źródeł (Faza 13 daje porównanie workowe).
 
 ## Co jest w repozytorium
 
@@ -289,6 +297,7 @@ Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write` albo profilu `
 13. [Kopie źródeł internetowych](docs/13-source-snapshots.md)
 14. [Przegląd linków i kopii źródeł](docs/14-link-review.md)
 15. [Przeszukiwalne kopie źródeł](docs/15-searchable-snapshots.md)
+16. [Oś czasu kopii i przegląd zmian](docs/16-snapshot-timeline.md)
 
 Decyzje architektoniczne:
 
@@ -308,6 +317,7 @@ Decyzje architektoniczne:
 - [ADR 0014 — kopie źródeł internetowych jako media](docs/decisions/0014-source-snapshots.md)
 - [ADR 0015 — lokalny przegląd linków i kopii źródeł](docs/decisions/0015-link-review.md)
 - [ADR 0016 — przeszukiwalne kopie źródeł](docs/decisions/0016-searchable-snapshots.md)
+- [ADR 0017 — oś czasu kopii i przegląd zmian](docs/decisions/0017-snapshot-timeline.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -315,7 +325,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–12: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend, przegląd linków, wyszukiwanie tekstu kopii.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–13: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend, przegląd linków, wyszukiwanie tekstu kopii, oś czasu kopii.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

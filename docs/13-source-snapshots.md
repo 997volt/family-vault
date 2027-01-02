@@ -147,3 +147,4 @@ Znaczenie pól:
 - [Dziennik kwerend badawczych](12-research-ledger.md)
 - [Przegląd linków i kopii źródeł](14-link-review.md)
 - [Przeszukiwalne kopie źródeł](15-searchable-snapshots.md)
+- [Oś czasu kopii i przegląd zmian](16-snapshot-timeline.md)

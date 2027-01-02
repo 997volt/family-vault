@@ -155,3 +155,16 @@ Szczegóły: [15-searchable-snapshots.md](15-searchable-snapshots.md), decyzje: 
 | Jak wyszukiwać? | `search_snapshots`/`searchSnapshots` z opcjonalnym źródłem/dossier; `search_all`/`searchAll` mają sekcję `snapshots`; UI grupa **Kopie źródeł**. |
 | Prywatność? | Tekst dziedziczy prywatność media; `--hide-private` i filtry eksportu działają jak dla kopii. |
 
+## 14. Oś czasu i porównanie kopii (Faza 13 — rozstrzygnięte)
+
+Szczegóły: [16-snapshot-timeline.md](16-snapshot-timeline.md), decyzje: [ADR 0017](decisions/0017-snapshot-timeline.md).
+
+| Pytanie | Decyzja wdrożona |
+|---|---|
+| Nowa encja czy dane wyliczane? | Wyliczane z `source_snapshot` i `extractedText`; brak nowych pól. |
+| Jak porównywać? | Workowy multizbiór: liczniki i unikalne listy słów (maks. 80); kolejność zmiany wykrywana, ale bez liczników. |
+| Skąd kolejność osi czasu? | `capturedAt` rosnąco; remis rozstrzyga kolejność w indeksie. |
+| Co gdy brak tekstu? | Status `unavailable`; kopia nadal jest na osi czasu, ale nie da się jej porównać. |
+| Jak trafić do przeglądu? | `textChanged` (najnowsza para kopii zmieniona) wchodzi do `needsAttention` i panelu **Przegląd linków**. |
+| Prywatność? | `--hide-private` pomija prywatne kopie w osi czasu, porównaniach i liczeniu `textChanged`. |
+

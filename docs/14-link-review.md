@@ -15,18 +15,19 @@ Dla każdego źródła z niepustym `url` (albo `canonicalUrl`, gdy `url` jest pu
 - `unchecked` — brak poprawnej daty `linkCheckedAt` albo `linkStatus` równe `unknown`,
 - `stale` — data `linkCheckedAt` jest starsza niż 365 dni względem dnia odniesienia (domyślnie bieżąca data UTC),
 - `deadOrChanged` — `linkStatus` równe `dead` lub `changed`,
+- `textChanged` — najnowsza para kopii źródła ma różny tekst (Faza 13); kopie bez tekstu nie ustawiają flagi,
 - `missingSnapshot` — brak widocznego media z `role: source_snapshot` powiązanego przez `sourceId`,
-- `needsAttention` — `unchecked` lub `stale` lub `deadOrChanged`.
+- `needsAttention` — `unchecked` lub `stale` lub `deadOrChanged` lub `textChanged`.
 
 Próg 365 dni jest stałą `LINK_REVIEW_MAX_AGE_DAYS`; dzień odniesienia można podać jawnie (`today`, `YYYY-MM-DD`) w API/CLI/MCP, żeby wyniki były testowalne i deterministyczne.
 
 ## 3. Interfejsy
 
-- **Python:** `Vault.link_review(today=None)` zwraca `today`, `cutoff`, `maxAgeDays`, `counts` i listę `sources` z wyliczonymi flagami.
+- **Python:** `Vault.link_review(today=None)` zwraca `today`, `cutoff`, `maxAgeDays`, `counts` i listę `sources` z wyliczonymi flagami (w tym `textChanged`).
 - **CLI:** `family-vault link-review [--today YYYY-MM-DD]`.
 - **MCP:** narzędzie odczytu `get_link_review` z opcjonalnym `today`.
 - **JavaScript:** `Core.linkReview(index, today)` — te same pola i progi co w Pythonie.
-- **UI:** panel **Przegląd linków** w zakładce **Źródła** z podsumowaniem, listą źródeł wymagających uwagi i listą źródeł bez kopii. Kliknięcie pozycji otwiera inspektora źródła, w którym można dodać kopię i zmienić status linku.
+- **UI:** panel **Przegląd linków** w zakładce **Źródła** z podsumowaniem, listą źródeł wymagających uwagi (w tym zmienionej treści kopii) i listą źródeł bez kopii. Kliknięcie pozycji otwiera inspektora źródła, w którym można dodać kopię, wyodrębnić tekst i zmienić status linku.
 
 ## 4. Prywatność i granice
 
@@ -52,4 +53,5 @@ Próg 365 dni jest stałą `LINK_REVIEW_MAX_AGE_DAYS`; dzień odniesienia można
 - [10-roadmap.md](10-roadmap.md)
 - [13-source-snapshots.md](13-source-snapshots.md)
 - [15-searchable-snapshots.md](15-searchable-snapshots.md)
+- [16-snapshot-timeline.md](16-snapshot-timeline.md)
 - [ADR 0014 — kopie źródeł](decisions/0014-source-snapshots.md)

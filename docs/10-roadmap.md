@@ -15,6 +15,7 @@
 - **Faza 10 — kopie źródeł internetowych:** zakończona. Szczegóły: [13-source-snapshots.md](13-source-snapshots.md), [ADR 0014](decisions/0014-source-snapshots.md).
 - **Faza 11 — lokalny przegląd linków i kopii:** zakończona. Szczegóły: [14-link-review.md](14-link-review.md), [ADR 0015](decisions/0015-link-review.md).
 - **Faza 12 — przeszukiwalne kopie źródeł:** zakończona. Szczegóły: [15-searchable-snapshots.md](15-searchable-snapshots.md), [ADR 0016](decisions/0016-searchable-snapshots.md).
+- **Faza 13 — oś czasu kopii i przegląd zmian:** zakończona. Szczegóły: [16-snapshot-timeline.md](16-snapshot-timeline.md), [ADR 0017](decisions/0017-snapshot-timeline.md).
 - **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów i multimediów, szyfrowanie (odroczone).
 
 ## Faza 1 — fundament danych (zakończona)
@@ -213,6 +214,22 @@ Zrealizowany zakres:
 - `--hide-private` i filtry eksportu obejmują tekst pochodny; brak żądań sieciowych.
 
 Testy: `tests/test_snapshot_text.py`, `tests/test_snapshot_search.py` oraz testy JS w `app/tests/core.test.js`.
+
+## Faza 13 — oś czasu kopii i przegląd zmian (zakończona)
+
+> **Status:** zrealizowane. Opis: [16-snapshot-timeline.md](16-snapshot-timeline.md); decyzje: [ADR 0017](decisions/0017-snapshot-timeline.md).
+
+Cel: pokazać zmiany treści między kolejnymi kopiami źródła i wyróżnić źródła wymagające przeglądu, bez sieci i nowych pól.
+
+Zrealizowany zakres:
+
+- `compare_snapshot_texts`/`compareSnapshotTexts`: status `changed`/`unchanged`/`unavailable`, liczniki słów i ograniczone listy unikalnych słów,
+- `Vault.source_snapshot_timeline`/`Core.snapshotTimeline` i `compare_snapshots`/`compareSnapshots`,
+- CLI `snapshot-timeline`, `compare-snapshots`; MCP `get_snapshot_timeline`, `compare_snapshots`,
+- `textChanged` i licznik w przeglądzie linków; UI **Historia zmian** w inspektorze źródła,
+- `--hide-private` pomija prywatne kopie; brak zmian w plikach i hasłach.
+
+Testy: `tests/test_snapshot_diff.py`, `tests/test_snapshot_timeline.py` oraz testy JS w `app/tests/core.test.js`.
 
 ## Faza 11 — lokalny przegląd linków i kopii (zakończona)
 

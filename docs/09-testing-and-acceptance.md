@@ -1,6 +1,6 @@
 # Testy i kryteria akceptacji
 
-## Stan Phase 1–12
+## Stan Phase 1–13
 
 Testy używają wyłącznie danych syntetycznych:
 
@@ -11,8 +11,8 @@ node --test app/tests/core.test.js
 
 Zakres:
 
-- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt), import Markdown, media, kopie źródeł, ekstrakcja i wyszukiwanie tekstu kopii, badania, dziennik kwerend, przegląd linków, CSV/GEDCOM, filtry prywatności, profile, eksport struktur i ZIP/indeks,
-- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie pełnotekstowe, media i kopie źródeł, ekstrakcja tekstu HTML/PDF, badania, dziennik kwerend i pokrycie, przegląd linków, parser i writer ZIP,
+- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt), import Markdown, media, kopie źródeł, ekstrakcja i wyszukiwanie tekstu kopii, oś czasu i porównanie kopii, badania, dziennik kwerend, przegląd linków, CSV/GEDCOM, filtry prywatności, profile, eksport struktur i ZIP/indeks,
+- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie pełnotekstowe, media i kopie źródeł, ekstrakcja tekstu HTML/PDF, porównanie tekstu kopii i oś czasu, badania, dziennik kwerend i pokrycie, przegląd linków, parser i writer ZIP,
 - testy assetów: CSP, brak sieci, brak `localStorage`/`IndexedDB`/`fetch`, zgodność ID DOM.
 
 Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File System Access API); wymagają testu manualnego. Zapis przez CLI/MCP, import i ZIP są testowane przez subprocess oraz testy jednostkowe.
@@ -188,6 +188,7 @@ Przed każdym commitem:
 - UI (test manualny): dodanie kopii źródła z pliku, formularz metadanych, widok kopii w inspektorze źródła, status linku, usuwanie kopii.
 - Faza 11: przegląd linków (`link_review`/`linkReview`/CLI/MCP) dla `unchecked`, `stale`, `dead`/`changed`, braku kopii, `today` i `--hide-private`; panel w zakładce **Źródła**, kliknięcie pozycji otwiera inspektor źródła.
 - Faza 12: ekstrakcja HTML/PDF/tekstu (`extract_snapshot_text`/`extractSnapshotText`), automatyczne wypełnianie `extractedText`, backfill `extract-snapshots`, wyszukiwanie `search-snapshots`/`search_snapshots`/`searchSnapshots` z filtrami źródła i dossier, sekcja `snapshots` w `search_all`, UI grupa **Kopie źródeł**, podgląd tekstu i przycisk wyodrębniania w inspektorze źródła.
+- Faza 13: porównanie tekstów kopii (`compare_snapshot_texts`/`compareSnapshotTexts`), oś czasu (`source_snapshot_timeline`/`snapshotTimeline`), porównanie par (`compare-snapshots`/`compare_snapshots`), `textChanged` w przeglądzie linków, UI **Historia zmian** i flaga zmienionej treści; `--hide-private` pomija prywatne kopie.
 
 ## 9. Wydajność
 
