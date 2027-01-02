@@ -44,6 +44,7 @@ CAPTURE_METHODS = frozenset(
     {"browser_pdf", "browser_screenshot", "text_copy", "html_save", "manual_upload", "other"}
 )
 LINK_STATUSES = frozenset({"unknown", "alive", "dead", "changed"})
+LINK_REVIEW_MAX_AGE_DAYS = 365
 PRIVACY = frozenset({"private", "family", "public"})
 
 ID_PATTERNS = {

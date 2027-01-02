@@ -16,7 +16,7 @@ import re
 import shutil
 import tempfile
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - exercised on non-POSIX systems
 
 from .schema import (
     ID_PATTERNS,
+    LINK_REVIEW_MAX_AGE_DAYS,
     SEARCH_OUTCOMES,
     SchemaError,
     content_hash,
@@ -583,6 +584,92 @@ class Vault:
 
     def list_sources(self) -> list[dict[str, Any]]:
         return self._load_valid_index()["sources"]
+
+    @staticmethod
+    def _parse_day(value: str, label: str) -> date:
+        if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            raise VaultError(f"{label} must be YYYY-MM-DD")
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise VaultError(f"{label} must be YYYY-MM-DD") from exc
+
+    def link_review(self, today: str | None = None) -> dict[str, Any]:
+        """Return a network-free link-check and snapshot overview."""
+        index = self._load_valid_index()
+        today_date = (
+            self._parse_day(today, "today")
+            if today is not None
+            else datetime.now(timezone.utc).date()
+        )
+        cutoff = today_date - timedelta(days=LINK_REVIEW_MAX_AGE_DAYS)
+        snapshots: dict[str, list[dict[str, Any]]] = {}
+        for media in index.get("media", []):
+            if media.get("role") != "source_snapshot":
+                continue
+            if not self._media_visible(media):
+                continue
+            source_id = str(media.get("sourceId") or "")
+            if source_id:
+                snapshots.setdefault(source_id, []).append(media)
+        rows: list[dict[str, Any]] = []
+        for source in index.get("sources", []):
+            url = str(source.get("url") or source.get("canonicalUrl") or "").strip()
+            if not url:
+                continue
+            status = str(source.get("linkStatus") or "unknown")
+            checked_at = str(source.get("linkCheckedAt") or "").strip()
+            checked_date: date | None = None
+            if checked_at:
+                try:
+                    checked_date = date.fromisoformat(checked_at)
+                except ValueError:
+                    checked_date = None
+            media_items = snapshots.get(str(source.get("id") or ""), [])
+            snapshot_count = len(media_items)
+            latest_snapshot_at = max(
+                (str(item.get("capturedAt") or "") for item in media_items),
+                default="",
+            )
+            unchecked = checked_date is None or status == "unknown"
+            stale = checked_date is not None and checked_date < cutoff
+            dead_or_changed = status in {"dead", "changed"}
+            rows.append(
+                {
+                    "sourceId": source.get("id", ""),
+                    "title": source.get("title", ""),
+                    "url": url,
+                    "linkStatus": status,
+                    "linkCheckedAt": checked_at,
+                    "unchecked": unchecked,
+                    "stale": stale,
+                    "deadOrChanged": dead_or_changed,
+                    "snapshotCount": snapshot_count,
+                    "latestSnapshotAt": latest_snapshot_at,
+                    "missingSnapshot": snapshot_count == 0,
+                    "needsAttention": unchecked or stale or dead_or_changed,
+                }
+            )
+        counts = {
+            "withUrl": len(rows),
+            "unknown": sum(1 for row in rows if row["linkStatus"] == "unknown"),
+            "alive": sum(1 for row in rows if row["linkStatus"] == "alive"),
+            "dead": sum(1 for row in rows if row["linkStatus"] == "dead"),
+            "changed": sum(1 for row in rows if row["linkStatus"] == "changed"),
+            "unchecked": sum(1 for row in rows if row["unchecked"]),
+            "stale": sum(1 for row in rows if row["stale"]),
+            "deadOrChanged": sum(1 for row in rows if row["deadOrChanged"]),
+            "withSnapshot": sum(1 for row in rows if row["snapshotCount"] > 0),
+            "withoutSnapshot": sum(1 for row in rows if row["missingSnapshot"]),
+            "needsAttention": sum(1 for row in rows if row["needsAttention"]),
+        }
+        return {
+            "today": today_date.isoformat(),
+            "cutoff": cutoff.isoformat(),
+            "maxAgeDays": LINK_REVIEW_MAX_AGE_DAYS,
+            "counts": counts,
+            "sources": rows,
+        }
 
     def list_events(self, person_id: str | None = None) -> list[dict[str, Any]]:
         index = self._load_valid_index()

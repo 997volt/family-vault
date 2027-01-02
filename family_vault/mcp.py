@@ -82,6 +82,15 @@ READ_TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "get_link_review",
+        "description": "Return derived link status, staleness and source-snapshot coverage; optional today (YYYY-MM-DD).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"today": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "get_dossier",
         "description": "Return dossier metadata, Markdown content, and integrity warnings.",
         "inputSchema": {
@@ -460,6 +469,9 @@ def call_tool(
             return vault.list_media()
         if name == "list_research":
             return vault.list_research()
+        if name == "get_link_review":
+            today = arguments.get("today")
+            return vault.link_review(str(today) if today is not None else None)
         if name == "list_searches":
             subject_id = arguments.get("subjectId")
             provider = arguments.get("provider")

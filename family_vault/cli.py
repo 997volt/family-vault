@@ -178,6 +178,12 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("dossiers", help="list dossier metadata")
     subparsers.add_parser("list-media", help="list media metadata")
     subparsers.add_parser("list-research", help="list research questions")
+    link_review = subparsers.add_parser(
+        "link-review", help="show derived link-status and snapshot coverage"
+    )
+    link_review.add_argument(
+        "--today", help="reference date YYYY-MM-DD (default: current UTC date)"
+    )
     list_searches = subparsers.add_parser(
         "list-searches", help="list search-ledger entries"
     )
@@ -566,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
             print_json(vault.list_media())
         elif args.command == "list-research":
             print_json(vault.list_research())
+        elif args.command == "link-review":
+            print_json(vault.link_review(args.today))
         elif args.command == "list-searches":
             print_json(
                 vault.list_searches(
