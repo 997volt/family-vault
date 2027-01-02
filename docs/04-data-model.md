@@ -124,13 +124,18 @@ Dwa warianty w jednej tablicy:
   "url": "",
   "citation": "",
   "accessed": "",
-  "notes": ""
+  "notes": "",
+  "provider": "",
+  "externalId": "",
+  "canonicalUrl": "",
+  "sourceType": ""
 }
 ```
 
 - `title` jest wymagany.
 - `url` nie jest pobierany automatycznie; UI może pokazać link tylko po kliknięciu użytkownika.
 - Źródła mogą być przypięte do osoby, relacji, wydarzenia i dokumentu.
+- Opcjonalne pola deduplikacji (Faza 9): `provider`, `externalId`, `canonicalUrl`, `sourceType`. Kolejność sprawdzania duplikatu: `provider + externalId`, kanoniczny URL (lub `url`), znormalizowany tytuł + autor + data.
 - Opcjonalnie w przyszłości: lokalne pliki źródłowe (PDF, skany) w `media/` i pole `file`.
 
 ### 2.5. Dokument (`Dossier` — metadane)
@@ -209,6 +214,49 @@ Hipotezy i otwarte pytania są przechowywane strukturalnie w sekcji `research` i
 - `status`: `open`, `in_progress`, `resolved`, `rejected`.
 - `subjectIds` wskazują osoby, `dossierIds` dokumenty, `sources` źródła.
 - Referencje są czyszczone przy usuwaniu osób, dokumentów i źródeł.
+
+### 2.8. Kwerenda badawcza (`Search`) — Faza 9
+
+Dziennik kwerend jest top-level listą `searches`; starsze vaulty normalizują się do `searches: []`. Jeden wpis = jedna wykonana próba wyszukiwania.
+
+```json
+{
+  "id": "w_...",
+  "provider": "nazwa_serwisu",
+  "collection": "",
+  "scope": "person",
+  "subjectIds": ["p_..."],
+  "researchIds": ["q_..."],
+  "query": {
+    "raw": "",
+    "names": [],
+    "places": [],
+    "dateFrom": null,
+    "dateTo": null,
+    "filters": {}
+  },
+  "queryKey": "sha256:...",
+  "performedAt": "2027-01-01T12:00:00+00:00",
+  "performedBy": "agent",
+  "outcome": "no_match",
+  "blockedReason": "",
+  "resultSummary": "",
+  "coverageNote": "",
+  "sourceIds": [],
+  "dossierIds": [],
+  "reviewAfter": "",
+  "retryOf": "",
+  "notes": ""
+}
+```
+
+- `provider` i `collection` są normalizowane (wielkość liter, polskie znaki, spacje); `provider` jest wymagany.
+- `scope`: `person`, `family`, `place`, `collection`; `subjectIds`, `researchIds`, `sourceIds`, `dossierIds` wskazują istniejące obiekty i są czyszczone przy ich usuwaniu.
+- `outcome`: `found`, `no_match`, `partial`, `blocked`, `error`; `performedBy`: `user`, `agent`, `unknown`.
+- `queryKey` liczy SHA-256 z kanonicznej postaci zapytania (wersja algorytmu, serwis/zbór, znormalizowany zapis, posortowane nazwiska i miejsca, zakresy dat, filtry). Nie zawiera wyniku ani daty; ten sam algorytm jest w Pythonie i w `app/core.js`.
+- `reviewAfter` ma format `YYYY-MM-DD` (lub jest puste = bez terminu). `retryOf` wskazuje wcześniejszą kwerendę; usunięcie kwerendy czyści `retryOf` w innych wpisach.
+- Świeży duplikat (ten sam `queryKey` i pokrywające się osoby) wymaga `retryOf` albo jawnego potwierdzenia (`allowDuplicate`); patrz [plan Fazy 9](12-research-ledger.md).
+- Dziennik jest traktowany jako prywatny: `--hide-private` ukrywa wpisy i blokuje zapis, a eksport `public`/`family` pomija `searches`.
 
 ## 3. Daty i pewność
 

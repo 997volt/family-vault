@@ -56,7 +56,10 @@ Katalog vaulta powinien mieć uprawnienia ograniczone do właściciela (np. `700
   "relationships": [],
   "events": [],
   "sources": [],
-  "dossiers": []
+  "dossiers": [],
+  "media": [],
+  "research": [],
+  "searches": []
 }
 ```
 

@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–8 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange and accessibility/performance hardening. Phase 9 — research search ledger and source deduplication — is planned, not implemented yet (see [plan](docs/12-research-ledger.md)). Phase 10 — source snapshots for link rot — is planned, not implemented yet (see [plan](docs/13-source-snapshots.md)).**
+**Status: Phases 1–9 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening and the research search ledger with source deduplication. Phase 10 — source snapshots for link rot — is planned, not implemented yet (see [plan](docs/13-source-snapshots.md)).**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -99,12 +99,20 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - indeks wyszukiwania budowany raz na zmianę stanu, paginacja list i wyników, test z 2000 syntetycznych osób,
 - pułapka fokusu i przywracanie fokusu w dialogach, skip link, `aria-live` wyników, `aria-controls` zakładek.
 
+### Faza 9 — dziennik kwerend badawczych (zakończona)
+
+- sekcja `searches` w indeksie (ID `w_...`) z wynikami `found`/`no_match`/`partial`/`blocked`/`error`, `queryKey`, `reviewAfter` i `retryOf`,
+- deterministyczny klucz SHA-256 zapytania wspólny dla Pythona i JS, z normalizacją polskich znaków i filtrów,
+- wykrywanie świeżych duplikatów (wymagane `retryOf` lub jawne potwierdzenie), pokrycie osoba × serwis i czyszczenie referencji,
+- pola deduplikacji źródeł: `provider`, `externalId`, `canonicalUrl`, `sourceType` wraz z pomocnikiem duplikatów,
+- obsługa w CLI/MCP i w zakładce **Badania** (lista, filtry, pokrycie, edytor); dziennik jest prywatny i pomijany w eksporcie `public`/`family`,
+- nadal brak żądań sieciowych; wpisy są przechowywane wyłącznie w lokalnym vaultcie.
+
 ### Jeszcze nie ma
 
 - pełnej historii kopii w trybie ZIP (backupy nie są częścią ZIP-a),
 - szyfrowania w aplikacji (decyzja: na tym etapie brak),
 - dalszych testów wydajnościowych na naprawdę dużych vaultach i mediach,
-- dziennika kwerend badawczych — zaplanowany jako Faza 9 (jeszcze niezaimplementowany), patrz [plan](docs/12-research-ledger.md),
 - kopii źródeł internetowych — zaplanowanych jako Faza 10 (jeszcze niezaimplementowanych), patrz [plan](docs/13-source-snapshots.md).
 
 ## Co jest w repozytorium
@@ -252,7 +260,7 @@ Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write` albo profilu `
 9. [Testy i kryteria akceptacji](docs/09-testing-and-acceptance.md)
 10. [Roadmap](docs/10-roadmap.md)
 11. [Otwarte pytania](docs/11-open-questions.md)
-12. [Dziennik kwerend badawczych — plan](docs/12-research-ledger.md)
+12. [Dziennik kwerend badawczych](docs/12-research-ledger.md)
 13. [Kopie źródeł internetowych — plan](docs/13-source-snapshots.md)
 
 Decyzje architektoniczne:
@@ -269,6 +277,7 @@ Decyzje architektoniczne:
 - [ADR 0010 — media, badania i historia zmian](docs/decisions/0010-media-research-history.md)
 - [ADR 0011 — filtry prywatności, profile agentów i import strukturalny](docs/decisions/0011-privacy-profiles-and-import.md)
 - [ADR 0012 — interoperacyjność, historia i jakość](docs/decisions/0012-interoperability-history-quality.md)
+- [ADR 0013 — dziennik kwerend badawczych](docs/decisions/0013-research-search-ledger.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -276,7 +285,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–8: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media, badania.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–9: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media, badania, dziennik kwerend.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

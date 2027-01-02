@@ -146,11 +146,11 @@ Te elementy nie są częścią pierwszej implementacji i wymagają osobnych decy
 
 ## Filtrowanie eksportu i agentów
 
-- `export-zip --privacy public|family|private` ogranicza eksport dokumentów i mediów; media przypięte do pominiętego dokumentu są pomijane.
-- `--redact notes,urls,citations,descriptions` czyści wybrane pola indeksu. Treść plików Markdown nie jest częściowo redagowana.
-- UI **Eksport ZIP** robi to samo w pamięci i pokazuje raport pominięć.
-- Profile agentów (`reader`, `editor`, `admin`) ograniczają operacje zapisu; `editor` nie ma dostępu do mediów, usuwania, indeksu ani ZIP.
-- `--hide-private` ukrywa prywatne dokumenty/media i blokuje ich zapis. To filtr aplikacji, nie szyfrowanie; użytkownik z dostępem do plików nadal widzi dane na dysku.
+- `export-zip --privacy public|family|private` ogranicza eksport dokumentów i mediów; media przypięte do pominiętego dokumentu są pomijane. Eksport `public`/`family` pomija też cały dziennik kwerend (`searches`), bo zawiera warianty nazwisk i historię poszukiwań.
+- `--redact notes,urls,citations,descriptions` czyści wybrane pola indeksu. Dla wpisów kwerend `notes` czyści `notes`, `resultSummary`, `coverageNote` i `blockedReason`. Treść plików Markdown nie jest częściowo redagowana.
+- UI **Eksport ZIP** robi to samo w pamięci i pokazuje raport pominięć (w tym pominięte kwerendy).
+- Profile agentów (`reader`, `editor`, `admin`) ograniczają operacje zapisu; `editor` nie ma dostępu do mediów, usuwania, indeksu ani ZIP, ale może tworzyć/aktualizować kwerendy.
+- `--hide-private` ukrywa prywatne dokumenty, media i wpisy dziennika kwerend oraz blokuje ich zapis. To filtr aplikacji, nie szyfrowanie; użytkownik z dostępem do plików nadal widzi dane na dysku.
 - Historia kopii jest sesyjna w UI (do 25 stanów), a trwałe kopie leżą w `backups/`; przywracanie z UI zapisuje się dopiero przez **Zapisz**.
 
 

@@ -11,7 +11,7 @@
 - **Faza 6 — dopracowanie i rozszerzenia:** zakończona dla wybranego zakresu. Usuwanie dokumentów, nowy vault, media, badania, undo/redo.
 - **Faza 7 — prywatność, historia i import strukturalny:** zakończona. Filtry eksportu, profile, `--hide-private`, historia kopii, dostępność i CSV/GEDCOM.
 - **Faza 8 — interoperacyjność i jakość:** zakończona. Import/eksport CSV/GEDCOM w UI, podgląd historii i paczka kopii, indeks wyszukiwania, paginacja, dostępność.
-- **Faza 9 — dziennik kwerend badawczych:** zaplanowana, jeszcze niezaimplementowana. Szczegóły: [12-research-ledger.md](12-research-ledger.md).
+- **Faza 9 — dziennik kwerend badawczych:** zakończona. Szczegóły: [12-research-ledger.md](12-research-ledger.md), [ADR 0013](decisions/0013-research-search-ledger.md).
 - **Faza 10 — kopie źródeł internetowych:** zaplanowana, jeszcze niezaimplementowana. Szczegóły: [13-source-snapshots.md](13-source-snapshots.md).
 - **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów i multimediów, szyfrowanie (odroczone).
 
@@ -156,29 +156,25 @@ Pozostałe kandydatury (poza wybranym zakresem Fazy 6):
 
 > Zrealizowane: import/eksport CSV/GEDCOM w UI i CLI/MCP, podgląd przywracania z dopasowaniem plików, paczka kopii ZIP, indeks wyszukiwania, paginacja list/wyników, pułapka fokusu, skip link i `aria-live`.
 
-## Faza 9 — dziennik kwerend badawczych (zaplanowana)
+## Faza 9 — dziennik kwerend badawczych (zakończona)
 
-> **Status:** plan / następny krok; **jeszcze niezaimplementowany**. Szczegółowy plan i proponowany model danych: [12-research-ledger.md](12-research-ledger.md).
+> **Status:** zrealizowane. Plan i opis wdrożenia: [12-research-ledger.md](12-research-ledger.md); decyzje: [ADR 0013](decisions/0013-research-search-ledger.md).
 
 Cel: prowadzić w vaultcie rejestr kwerend internetowych — także nieudanych i zablokowanych — żeby nie powtarzać tych samych wyszukiwań i oddzielić serwis, kwerendę, źródło oraz ustalenie.
 
-Zakres MVP:
+Zrealizowany zakres:
 
-- nowa sekcja `searches` w indeksie vaulta (proponowany prefiks ID `w_...`),
-- statusy `found`/`no_match`/`partial`/`blocked`/`error`, `queryKey`, `reviewAfter` i `retryOf`,
-- powiązania z osobami, badaniami, źródłami i dokumentami,
-- proste pola deduplikacji źródeł (`provider`, `externalId`, `canonicalUrl`, `sourceType`),
+- nowa sekcja `searches` w indeksie vaulta (prefiks ID `w_...`, stare vaulty normalizują się do `searches: []`),
+- statusy `found`/`no_match`/`partial`/`blocked`/`error`, deterministyczny `queryKey` (SHA-256; Python i JS), `reviewAfter` i `retryOf`,
+- powiązania z osobami, badaniami, źródłami i dokumentami z czyszczeniem referencji przy usuwaniu,
+- pola deduplikacji źródeł (`provider`, `externalId`, `canonicalUrl`, `sourceType`) i pomocnik duplikatów,
 - widok pokrycia osoby/serwisu wyliczany z kwerend,
-- obsługa w CLI/MCP/UI z zachowaniem profili uprawnień i prywatności.
+- CLI/MCP (odczyt, zapis, wykrywanie duplikatów) i UI (zakładka **Badania**: lista, filtry, pokrycie, edytor),
+- świeże duplikaty blokowane bez `retryOf`/jawnego potwierdzenia; dziennik prywatny (poza eksportem `public`/`family`, ukrywany przez `--hide-private`).
 
-Kryteria wyjścia:
+Testy: `tests/test_search_schema.py`, `tests/test_searches.py`, `tests/test_search_interfaces.py` oraz `app/tests/core.test.js`.
 
-- starsze vaulty otwierają się z pustą listą `searches`,
-- CRUD kwerend z walidacją referencji i ich czyszczeniem przy usuwaniu obiektów,
-- deterministyczny `queryKey` i wykrywanie świeżych duplikatów,
-- testy prywatności, braku sieci i wyłącznie dane syntetyczne.
-
-Poza zakresem: automatyczne scrapowanie internetu, katalog serwisów (możliwy w kolejnym kroku) i osobna encja `findings`.
+Poza zakresem: automatyczne scrapowanie internetu, katalog serwisów i osobna encja `findings`.
 
 ## Faza 10 — kopie źródeł internetowych (zaplanowana)
 

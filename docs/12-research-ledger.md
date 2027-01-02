@@ -1,6 +1,6 @@
-# Dziennik kwerend badawczych — plan Fazy 9
+# Dziennik kwerend badawczych — Faza 9
 
-> **Status:** zaplanowane, jeszcze **niezaimplementowane**. Ten dokument opisuje kierunek i proponowany model danych; nie jest opisem istniejącego schematu ani API.
+> **Status:** zrealizowane w Fazie 9 (2027-01-01). Dokument opisuje wdrożony model danych i zachowanie; decyzje architektoniczne: [ADR 0013](decisions/0013-research-search-ledger.md).
 
 ## 1. Cel
 
@@ -17,10 +17,10 @@ Obecny model (`sources`, `research`, `events`, `dossiers`) nie ma osobnego miejs
 
 ## 2. Zakres
 
-### W zakresie (MVP Fazy 9)
+### W zakresie (zrealizowane w MVP Fazy 9)
 
 - nowa sekcja `searches` w indeksie vaulta,
-- proponowany prefiks ID `w_...`,
+- prefiks ID `w_...`,
 - statusy wyników kwerendy: `found`, `no_match`, `partial`, `blocked`, `error`,
 - deterministyczny `queryKey` do wykrywania powtórzeń,
 - powiązania z osobami, badaniami (`q_...`), źródłami (`s_...`) i dokumentami (`d_...`),
@@ -49,7 +49,7 @@ Obecny model (`sources`, `research`, `events`, `dossiers`) nie ma osobnego miejs
 | Ustalenie | fakt, hipoteza, pytanie badawcze, opis w dossier | istniejące `research`, `events`, `dossiers` |
 | Pokrycie | „co już sprawdzono dla tej osoby i gdzie” | widok pochodny z `searches`; nie zapisujemy drugi raz |
 
-## 4. Proponowany rekord kwerendy
+## 4. Rekord kwerendy
 
 Przykład (dane wyłącznie przykładowe):
 
@@ -91,7 +91,7 @@ Proponowane znaczenie pól:
 - `subjectIds` — osoby, których kwerenda dotyczy; może być wiele, ale pokrycie liczy się tylko dla wymienionych osób,
 - `researchIds` — powiązane pytania/hipotezy,
 - `query.raw` — dokładny zapis zapytania; `query.names/places/dateFrom/dateTo/filters` — dane użyte do zbudowania `queryKey`,
-- `queryKey` — skrót kanonicznej postaci zapytania; **nie** zawiera wyniku, daty wykonania ani identyfikatora wpisu,
+- `queryKey` — skrót kanonicznej postaci zapytania (wersja algorytmu + serwis/zbór + znormalizowany zapis zapytania + posortowane nazwiska i miejsca + zakres dat + filtry); **nie** zawiera wyniku, daty wykonania ani identyfikatora wpisu. Algorytm jest identyczny w Pythonie i `app/core.js`,
 - `outcome` — wynik jednej próby,
 - `coverageNote` — ograniczenia pokrycia serwisu; docelowo może zostać zastąpione przez katalog serwisów,
 - `reviewAfter` — data, po której warto ponowić kwerendę (dla dynamicznych baz),
@@ -145,16 +145,16 @@ Przepływ pracy:
 6. Pytania badawcze aktualizuj osobno — kwerenda nie zamyka pytania, dopóki nie ma odpowiedzi.
 7. Po `reviewAfter` (albo po zmianie dostępu/pokrycia lub nowym wariancie nazwiska) można dodać nową próbę z `retryOf`.
 
-## 7. Integracja z Family Vault (docelowo)
+## 7. Integracja z Family Vault (zrealizowane)
 
-- **Schemat i walidacja:** nowa sekcja top-level `searches` w indeksie; starsze vaulty traktowane jak `searches: []`. Referencje czyszczone przy usuwaniu osób, źródeł, dokumentów i badań, analogicznie do `research`.
-- **CLI/MCP odczyt:** `list_searches`, `get_search`/`search_searches` (nazwy do ustalenia), opcjonalny widok pokrycia osoby.
-- **CLI/MCP zapis:** `add_search`, `update_search`, `delete_search`; tworzenie kwerendy powinno ostrzegać o świeżym duplikacie, a świadome powtórzenie wymagać `retryOf` lub jawnego potwierdzenia. W `reader` brak zapisu; `editor`/`admin` według istniejących zasad profili.
-- **UI:** zakładka **Badania** pokazuje rejestr kwerend, filtry (osoba, serwis, wynik) i widok pokrycia; nadal bez żądań sieciowych i bez `localStorage`.
-- **Prywatność:** kwerendy i warianty nazwisk są prywatne. Trzeba ustalić, czy wpisy dostają własne `privacy` i czy są domyślnie pomijane w eksporcie publicznym oraz ukrywane przez `--hide-private`.
-- **Agenci:** instrukcja dla agenta: najpierw odczytaj dziennik kwerend i źródła, dopiero potem wykonuj wyszukiwanie zewnętrznymi narzędziami; po zakończeniu zapisz wynik w vaultcie.
+- **Schemat i walidacja:** sekcja top-level `searches` w indeksie; starsze vaulty traktowane jak `searches: []`. Referencje czyszczone przy usuwaniu osób, źródeł, dokumentów i badań, analogicznie do `research`; usunięcie kwerendy czyści `retryOf` w pozostałych wpisach.
+- **CLI/MCP odczyt:** `list_searches` (filtry osoby/serwisu/wyniku/`queryKey`), `get_search`, `search_searches`, `get_search_coverage`, `find_search_duplicates`, `find_source_duplicates` oraz polecenia CLI `list-searches`, `get-search`, `search-searches`, `search-coverage`, `find-search-duplicates`, `find-source-duplicates`.
+- **CLI/MCP zapis:** `add_search`, `update_search`, `delete_search`; przy świeżym duplikacie zapis wymaga `retryOf` albo `allowDuplicate` (CLI `--allow-duplicate`, MCP `allowDuplicate`, UI potwierdzenie). W `reader` brak zapisu; `editor` może tworzyć/aktualizować, a `admin` usuwać.
+- **UI:** zakładka **Badania** pokazuje rejestr kwerend, filtry (osoba, serwis, wynik), widok pokrycia oraz edytor kwerend; nadal bez żądań sieciowych i bez `localStorage`.
+- **Prywatność:** wpisy dziennika są traktowane jako prywatne. `public`/`family` eksport ZIP pomija `searches`, redakcja `notes` czyści pola tekstowe kwerend, a `--hide-private` ukrywa odczyty i blokuje zapis.
+- **Agenci:** przed wyszukiwaniem należy sprawdzić dziennik kwerend i źródła, a po wyszukiwaniu zapisać wynik (także `no_match`/`blocked`) w vaultcie.
 
-## 8. Kryteria wyjścia Fazy 9
+## 8. Kryteria wyjścia Fazy 9 (spełnione)
 
 - vault z Fazy 8 (bez `searches`) otwiera się i waliduje bez błędów; `searches` domyślnie puste,
 - CRUD kwerend z walidacją pól, statusów, referencji i czyszczeniem referencji przy usuwaniu obiektów,
@@ -165,16 +165,15 @@ Przepływ pracy:
 - `reader` nie może zapisywać; `editor`/`admin` zgodnie z profilami; testy prywatności i braku sieci,
 - wpisy i testy używają wyłącznie danych syntetycznych; prywatne dane nie trafiają do repozytorium.
 
-## 9. Otwarte decyzje
+## 9. Decyzje z Fazy 9 i rzeczy odłożone
 
-- prefiks ID (`w_...`) i ostateczne nazwy pól,
-- przechowywanie w indeksie vs osobny plik JSONL (propozycja: indeks, dopóki dziennik jest mały),
-- katalog serwisów już teraz czy w kolejnym kroku (propozycja: pole `provider` w MVP, katalog później),
-- jeden wpis na próbę vs jeden wpis na zapytanie z listą prób (propozycja: wpis na próbę + `queryKey`),
-- twarda blokada duplikatu vs ostrzeżenie z możliwością świadomego powtórzenia (propozycja: ostrzeżenie + `retryOf`),
-- domyślne `reviewAfter` per serwis (propozycja: konfigurowalne, brak dla źródeł statycznych),
-- model prywatności i eksportu dziennika kwerend,
-- zakres UI Fazy 9 (lista i filtry vs pełna macierz pokrycia).
+- prefiks ID `w_...`, lista `searches` w indeksie (bez osobnego pliku w MVP),
+- jeden wpis = jedna próba, z `queryKey` do wykrywania powtórzeń,
+- świeży duplikat jest blokowany, chyba że podano `retryOf` lub jawne potwierdzenie; `reviewAfter` wyznacza świeżość,
+- `performedBy`: `user`, `agent`, `unknown`; `outcome`: `found`, `no_match`, `partial`, `blocked`, `error`; `reviewAfter`: opcjonalne `YYYY-MM-DD`,
+- dziennik traktowany jako prywatny bez osobnego pola `privacy` (do rozważenia w przyszłości),
+- katalog serwisów/zbiorów, domyślne `reviewAfter` per serwis i osobna encja `findings` pozostają na później,
+- zakres UI: lista, filtry i widok pokrycia (bez pełnej macierzy i masowych operacji).
 
 ## 10. Powiązane dokumenty
 

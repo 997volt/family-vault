@@ -103,18 +103,18 @@ Do potwierdzenia:
 - czy `--hide-private` ma być twardym ACL zamiast filtrem aplikacji,
 - czy historia kopii ma być dostępna również w trybie ZIP (backupy nie są częścią ZIP-a).
 
-## 10. Dziennik kwerend badawczych (Faza 9 — plan)
+## 10. Dziennik kwerend badawczych (Faza 9 — rozstrzygnięte)
 
-Szczegóły: [12-research-ledger.md](12-research-ledger.md).
+Szczegóły: [12-research-ledger.md](12-research-ledger.md), decyzje: [ADR 0013](decisions/0013-research-search-ledger.md).
 
-| Pytanie | Propozycja domyślna |
+| Pytanie | Decyzja wdrożona |
 |---|---|
-| Jak dzielić wpisy kwerend? | Jeden wpis = jedna próba; ten sam `queryKey` z nowym wpisem i `retryOf` po `reviewAfter`. |
-| Gdzie przechowywać dziennik? | Sekcja `searches` w indeksie vaulta; osobny plik dopiero przy dużym dzienniku. |
-| Czy serwisy mają osobną encję? | Na start pole `provider` w kwerendzie; katalog serwisów w kolejnym kroku. |
-| Jak obsługiwać duplikaty? | Ostrzeżenie z informacją o istniejącym wpisie; świadome powtórzenie wymaga `retryOf`/potwierdzenia. |
-| Domyślny `reviewAfter`? | Konfigurowalny per serwis; brak dla źródeł statycznych, np. 6–12 miesięcy dla baz dynamicznych. |
-| Czy dziennik trafia do eksportu publicznego? | Domyślnie nie; kwerendy i warianty nazwisk są prywatne. |
+| Jak dzielić wpisy kwerend? | Jeden wpis = jedna próba; `reviewAfter` wyznacza świeżość, `retryOf` łączy świadome powtórzenie. |
+| Gdzie przechowywać dziennik? | Sekcja `searches` w indeksie vaulta (prefiks `w_`). |
+| Czy serwisy mają osobną encję? | Na razie pole `provider` w kwerendzie; katalog serwisów odłożony. |
+| Jak obsługiwać duplikaty? | Świeży duplikat jest blokowany, chyba że podano `retryOf` lub jawne potwierdzenie (`--allow-duplicate`/`allowDuplicate`/UI). |
+| Domyślny `reviewAfter`? | Brak (puste = bez terminu); format `YYYY-MM-DD`, konfigurowalny ręcznie. |
+| Czy dziennik trafia do eksportu publicznego? | Nie; wpisy są prywatne, pomijane w eksporcie `public`/`family`, ukrywane przez `--hide-private`. |
 
 ## 11. Kopie źródeł internetowych (Faza 10 — plan)
 

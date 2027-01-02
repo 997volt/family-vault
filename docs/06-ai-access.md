@@ -102,6 +102,12 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `list_dossiers` | Lista dokumentów bez treści. |
 | `list_media` | Lista metadanych mediów. |
 | `list_research` | Lista pytań i hipotez badawczych. |
+| `list_searches` | Dziennik kwerend; filtry osoby, serwisu, wyniku i `queryKey`. |
+| `get_search` | Jedna kwerenda po ID. |
+| `search_searches` | Wyszukiwanie w dzienniku kwerend. |
+| `get_search_coverage` | Pokrycie osoba × serwis wyliczane z kwerend. |
+| `find_search_duplicates` | Świeże duplikaty proponowanej kwerendy. |
+| `find_source_duplicates` | Kandydaci duplikatów źródła po polach deduplikacji. |
 | `export_csv`, `export_gedcom` | Eksport CSV osób/relacji/źródeł oraz podstawowego GEDCOM. |
 | `get_dossier` | Metadane + treść dokumentu Markdown. |
 | `search_dossiers` | Wyszukiwanie w tytułach i treści dokumentów. |
@@ -109,7 +115,7 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `search_all` | Wyszukiwanie osób, wydarzeń, źródeł i dokumentów. |
 | `export_index` | Zwraca surowy indeks JSON (diagnostyka/eksport). |
 
-### 3.2. Zapis (zaimplementowany w Fazach 4–7, tylko z profilem zapisu)
+### 3.2. Zapis (zaimplementowany w Fazach 4–9, tylko z profilem zapisu)
 
 | Narzędzie | Opis |
 |---|---|
@@ -122,19 +128,20 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `import_index` | Świadoma podmiana indeksu z walidacją; pliki dokumentów muszą istnieć. |
 | `import_media`, `delete_media` | Import mediów z base64 / usuwanie z kopią; pliki trafiają do `media/`. |
 | `add_research`, `update_research`, `delete_research` | CRUD pytań badawczych i hipotez. |
+| `add_search`, `update_search`, `delete_search` | Dziennik kwerend; świeży duplikat wymaga `retryOf` lub `allowDuplicate`. |
 | `import_csv`, `import_gedcom` | Import osób/relacji/źródeł z CSV oraz podstawowych osób i relacji z GEDCOM; CSV raportuje błędne wiersze. |
 
-Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane.
+Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. `add_search` i `update_search` przyjmują też `allowDuplicate`. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane. CLI udostępnia odpowiedniki `add-search`, `update-search`, `delete-search` (z `--allow-duplicate`) oraz odczyt `list-searches`, `get-search`, `search-searches`, `search-coverage`, `find-search-duplicates`, `find-source-duplicates`.
 
 ### 3.3. Profile uprawnień
 
 | Profil | Odczyt | Zapis | Ograniczenia |
 |---|---|---|---|
 | `reader` | tak | nie | domyślny; tylko narzędzia odczytu |
-| `editor` | tak | create/update osób, relacji, wydarzeń, źródeł, dokumentów, badań; import Markdown/CSV/GEDCOM | bez usuwania, mediów, indeksu i ZIP |
+| `editor` | tak | create/update osób, relacji, wydarzeń, źródeł, dokumentów, badań i kwerend; import Markdown/CSV/GEDCOM | bez usuwania, mediów, indeksu i ZIP |
 | `admin` | tak | wszystkie operacje | pełny zapis, w tym usuwanie, media, indeks i ZIP |
 
-`--hide-private` można łączyć z każdym profilem: ukrywa prywatne dokumenty/media w odczytach i blokuje ich modyfikację. Nie jest to szyfrowanie ani zabezpieczenie przed użytkownikiem z dostępem do plików vaulta.
+`--hide-private` można łączyć z każdym profilem: ukrywa prywatne dokumenty, media i wpisy dziennika kwerend w odczytach i blokuje ich modyfikację. Nie jest to szyfrowanie ani zabezpieczenie przed użytkownikiem z dostępem do plików vaulta. W eksporcie ZIP `public`/`family` wpisy kwerend są pomijane.
 
 Eksport/import ZIP nie jest narzędziem MCP, ponieważ wymagałby przyjmowania ścieżek plików; jest dostępny w CLI (`export-zip`, `import-zip`) i w UI. Import pojedynczego Markdown i indeksu jest dostępny w MCP jako operacje na treści/obiekcie JSON.
 
