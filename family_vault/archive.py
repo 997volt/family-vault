@@ -93,6 +93,11 @@ def _apply_redactions(index: dict[str, Any], redactions: set[str]) -> None:
         for collection in ("people", "relationships", "sources", "research"):
             for item in index.get(collection, []):
                 item["notes"] = ""
+        for item in index.get("searches", []):
+            item["notes"] = ""
+            item["resultSummary"] = ""
+            item["coverageNote"] = ""
+            item["blockedReason"] = ""
     if "urls" in redactions:
         for source in index.get("sources", []):
             source["url"] = ""
@@ -111,13 +116,23 @@ def _filtered_index(
     *,
     privacy: str,
     redactions: set[str],
-) -> tuple[dict[str, Any], list[str], list[str]]:
+) -> tuple[dict[str, Any], list[str], list[str], list[str]]:
     if privacy not in PRIVACY_ORDER:
         raise VaultError(
             f"privacy must be one of {', '.join(PRIVACY_ORDER)}"
         )
     limit = PRIVACY_ORDER[privacy]
     filtered = copy.deepcopy(index)
+    omitted_searches = [
+        search["id"]
+        for search in index.get("searches", [])
+        if privacy != "private"
+    ]
+    filtered["searches"] = [
+        search
+        for search in filtered.get("searches", [])
+        if search["id"] not in set(omitted_searches)
+    ]
     omitted_dossiers = [
         dossier["id"]
         for dossier in index.get("dossiers", [])
@@ -157,7 +172,7 @@ def _filtered_index(
         raise VaultError(
             "filtered vault validation failed: " + "; ".join(validation["errors"][:5])
         )
-    return filtered, omitted_dossiers, omitted_media
+    return filtered, omitted_dossiers, omitted_media, omitted_searches
 
 
 def export_vault_zip(
@@ -184,7 +199,7 @@ def export_vault_zip(
         )
     index = vault.load_index()
     redactions = _parse_redactions(redact)
-    filtered, omitted_dossiers, omitted_media = _filtered_index(
+    filtered, omitted_dossiers, omitted_media, omitted_searches = _filtered_index(
         index, privacy=privacy, redactions=redactions
     )
     if vault.dossiers_dir.is_symlink():
@@ -228,6 +243,7 @@ def export_vault_zip(
         "omitted": {
             "dossiers": sorted(omitted_dossiers),
             "media": sorted(omitted_media),
+            "searches": sorted(omitted_searches),
         },
         "files": len(included_dossiers) + len(included_media) + 1,
         "warnings": report["warnings"],
@@ -315,6 +331,7 @@ def import_vault_zip(source: str | Path, destination: str | Path) -> dict[str, A
                 "dossiers": len(index["dossiers"]),
                 "media": len(index.get("media", [])),
                 "research": len(index.get("research", [])),
+                "searches": len(index.get("searches", [])),
             },
             "warnings": validation["warnings"],
         }

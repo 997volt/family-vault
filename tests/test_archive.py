@@ -70,6 +70,49 @@ class ArchiveTests(unittest.TestCase):
                 index = json.loads(handle.read("family-vault.json"))
                 self.assertEqual(len(index["dossiers"]), 1)
 
+    def test_search_ledger_is_private_in_public_exports_and_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = make_sample_vault(root / "vault")
+            created = vault.create_search(
+                {
+                    "provider": "synthetic-index",
+                    "subjectIds": ["p_one"],
+                    "query": {"raw": "Synthetic query", "names": ["Synthetic"]},
+                    "performedBy": "agent",
+                    "outcome": "no_match",
+                    "resultSummary": "Synthetic result summary",
+                    "coverageNote": "Synthetic coverage note",
+                    "notes": "Synthetic search note",
+                }
+            )
+            search_id = created["search"]["id"]
+            private_zip = root / "private.zip"
+            private_export = export_vault_zip(vault, private_zip, privacy="private")
+            self.assertEqual(private_export["omitted"]["searches"], [])
+            with zipfile.ZipFile(private_zip) as handle:
+                private_index = json.loads(handle.read("family-vault.json"))
+            self.assertEqual([item["id"] for item in private_index["searches"]], [search_id])
+            imported = import_vault_zip(private_zip, root / "imported")
+            self.assertEqual(imported["counts"]["searches"], 1)
+
+            public_zip = root / "public.zip"
+            public_export = export_vault_zip(vault, public_zip, privacy="public")
+            self.assertEqual(public_export["omitted"]["searches"], [search_id])
+            with zipfile.ZipFile(public_zip) as handle:
+                public_index = json.loads(handle.read("family-vault.json"))
+            self.assertEqual(public_index["searches"], [])
+
+            redacted_zip = root / "redacted.zip"
+            export_vault_zip(vault, redacted_zip, privacy="private", redact="notes")
+            with zipfile.ZipFile(redacted_zip) as handle:
+                redacted_index = json.loads(handle.read("family-vault.json"))
+            redacted = redacted_index["searches"][0]
+            self.assertEqual(redacted["notes"], "")
+            self.assertEqual(redacted["resultSummary"], "")
+            self.assertEqual(redacted["coverageNote"], "")
+            self.assertEqual(vault.get_search(search_id)["notes"], "Synthetic search note")
+
     def test_redaction_clears_selected_fields_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
