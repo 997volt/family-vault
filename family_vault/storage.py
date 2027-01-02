@@ -45,6 +45,7 @@ from .schema import (
     normalize_source,
     utc_now,
 )
+from .snapshot_text import extract_snapshot_text
 from .validation import validate_index
 
 INDEX_FILENAME = "family-vault.json"
@@ -1059,6 +1060,115 @@ class Vault:
         end = min(len(content), position + 160)
         return " ".join(content[start:end].split())
 
+    def _snapshot_results(
+        self,
+        index: dict[str, Any],
+        query: str,
+        source_id: str | None = None,
+        dossier_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        tokens = [token for token in query.lower().split() if token]
+        source_titles = {
+            str(source.get("id") or ""): str(source.get("title") or "")
+            for source in index.get("sources", [])
+        }
+        results: list[dict[str, Any]] = []
+        for media in index.get("media", []):
+            if media.get("role") != "source_snapshot":
+                continue
+            if not self._media_visible(media):
+                continue
+            if source_id is not None and media.get("sourceId") != source_id:
+                continue
+            if dossier_id is not None and media.get("dossierId") != dossier_id:
+                continue
+            text = str(media.get("extractedText") or "")
+            haystack = " ".join(
+                [
+                    str(media.get("title") or ""),
+                    source_titles.get(str(media.get("sourceId") or ""), ""),
+                    str(media.get("captureNote") or ""),
+                    text,
+                    str(media.get("contentType") or ""),
+                    str(media.get("file") or ""),
+                ]
+            )
+            if tokens and not self._matches(haystack, tokens):
+                continue
+            results.append(
+                {
+                    "id": media.get("id", ""),
+                    "sourceId": media.get("sourceId", ""),
+                    "sourceTitle": source_titles.get(str(media.get("sourceId") or ""), ""),
+                    "dossierId": media.get("dossierId", ""),
+                    "title": media.get("title", ""),
+                    "kind": media.get("kind", ""),
+                    "contentType": media.get("contentType", ""),
+                    "capturedAt": media.get("capturedAt", ""),
+                    "textLength": len(text),
+                    "snippet": self._snippet(text, tokens) if tokens else "",
+                }
+            )
+        return results
+
+    def search_snapshots(
+        self,
+        query: str,
+        *,
+        source_id: str | None = None,
+        dossier_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        index = self._load_valid_index()
+        if source_id is not None and not any(
+            source.get("id") == source_id for source in index.get("sources", [])
+        ):
+            raise VaultError(f"source not found: {source_id}")
+        if dossier_id is not None and not any(
+            dossier.get("id") == dossier_id for dossier in index.get("dossiers", [])
+        ):
+            raise VaultError(f"dossier not found: {dossier_id}")
+        return self._snapshot_results(index, str(query), source_id, dossier_id)
+
+    def extract_snapshot_texts(
+        self, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        """Populate derived text for existing source snapshots."""
+        index, base = self._load_for_write(expected_revision)
+        updated_ids: list[str] = []
+        now = utc_now()
+        for media in index.get("media", []):
+            if media.get("role") != "source_snapshot":
+                continue
+            if not self._media_visible(media):
+                continue
+            file_value = media.get("file", "")
+            if not isinstance(file_value, str) or not file_value.startswith("media/"):
+                raise VaultError(f"invalid media file: {file_value!r}")
+            path = self.root / file_value
+            if path.is_symlink() or not path.is_file():
+                raise VaultError(f"media file not found: {file_value}")
+            try:
+                payload = path.read_bytes()
+            except OSError as exc:
+                raise VaultError(f"cannot read media file: {exc}") from exc
+            text = extract_snapshot_text(
+                payload,
+                str(media.get("contentType") or ""),
+                Path(file_value).name,
+            )
+            if text != str(media.get("extractedText") or ""):
+                media["extractedText"] = text
+                media["updatedAt"] = now
+                updated_ids.append(str(media.get("id") or ""))
+        if not updated_ids:
+            return {"revision": base, "updated": 0, "mediaIds": []}
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "updated": len(updated_ids),
+            "mediaIds": updated_ids,
+        }
+
     def search_all(self, query: str) -> dict[str, Any]:
         tokens = [token for token in query.lower().split() if token]
         index = self._load_valid_index()
@@ -1078,6 +1188,7 @@ class Vault:
                     for dossier in index["dossiers"]
                     if self._dossier_visible(dossier)
                 ],
+                "snapshots": self._snapshot_results(index, query),
             }
         people = []
         for person in index["people"]:
@@ -1149,6 +1260,7 @@ class Vault:
             "events": events,
             "sources": sources,
             "dossiers": dossiers,
+            "snapshots": self._snapshot_results(index, query),
         }
 
     # ------------------------------------------------------------------
@@ -1512,6 +1624,12 @@ class Vault:
                     )
                     if source is not None:
                         media["capturedUrl"] = str(source.get("url") or "")
+            if media.get("role") == "source_snapshot" and not media.get("extractedText"):
+                media["extractedText"] = extract_snapshot_text(
+                    payload,
+                    str(media.get("contentType") or ""),
+                    filename,
+                )
             if self.hide_private and media.get("privacy") == "private":
                 raise VaultError("private media are hidden by --hide-private")
             if not media["id"]:

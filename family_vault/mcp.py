@@ -111,6 +111,20 @@ READ_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "search_snapshots",
+        "description": "Search derived text of source snapshots; optional sourceId or dossierId filter.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "sourceId": {"type": "string"},
+                "dossierId": {"type": "string"},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "validate_vault",
         "description": "Validate the vault and return errors and warnings.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -298,6 +312,7 @@ WRITE_TOOLS: list[dict[str, Any]] = [
         },
     },
     _write_tool("delete_media", "Delete a media record and file (backup is kept).", identifier=True, data=False),
+    _write_tool("extract_snapshots", "Extract derived text from source snapshot files.", data=False),
     _write_tool("add_research", "Create a research question/hypothesis."),
     _write_tool("update_research", "Update a research question/hypothesis.", identifier=True),
     _write_tool("delete_research", "Delete a research question/hypothesis.", identifier=True, data=False),
@@ -508,6 +523,14 @@ def call_tool(
             return vault.get_dossier(str(arguments.get("id", "")))
         if name == "search_dossiers":
             return vault.search_dossiers(str(arguments.get("query", "")))
+        if name == "search_snapshots":
+            source_id = arguments.get("sourceId")
+            dossier_id = arguments.get("dossierId")
+            return vault.search_snapshots(
+                str(arguments.get("query", "")),
+                source_id=str(source_id) if source_id is not None else None,
+                dossier_id=str(dossier_id) if dossier_id is not None else None,
+            )
         if name == "validate_vault":
             return vault.validate()
         if name == "search_all":
@@ -593,6 +616,8 @@ def call_tool(
         result = vault.import_media_bytes(payload, filename, metadata, expected)
     elif name == "delete_media":
         result = vault.delete_media(str(arguments.get("id", "")), expected)
+    elif name == "extract_snapshots":
+        result = vault.extract_snapshot_texts(expected)
     elif name == "add_research":
         result = vault.create_research(data, expected)
     elif name == "update_research":

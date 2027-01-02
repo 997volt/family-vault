@@ -59,6 +59,7 @@ WRITE_COMMANDS = {
     "import-index": "import_index",
     "import-media": "import_media",
     "delete-media": "delete_media",
+    "extract-snapshots": "extract_snapshots",
     "add-research": "add_research",
     "update-research": "update_research",
     "delete-research": "delete_research",
@@ -197,6 +198,12 @@ def build_parser() -> argparse.ArgumentParser:
         "search-searches", help="search search-ledger entries"
     )
     search_searches.add_argument("query")
+    search_snapshots = subparsers.add_parser(
+        "search-snapshots", help="search extracted text of source snapshots"
+    )
+    search_snapshots.add_argument("query")
+    search_snapshots.add_argument("--source", dest="source_id", help="filter by source id")
+    search_snapshots.add_argument("--dossier", dest="dossier_id", help="filter by dossier id")
     search_coverage = subparsers.add_parser(
         "search-coverage", help="show derived person × provider coverage"
     )
@@ -280,6 +287,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     delete_media = subparsers.add_parser("delete-media", help="delete a media record (write)")
     add_write_arguments(delete_media, identifier=True)
+
+    extract_snapshots = subparsers.add_parser(
+        "extract-snapshots", help="extract derived text from source snapshots (write)"
+    )
+    add_write_arguments(extract_snapshots)
 
     add_research = subparsers.add_parser("add-research", help="create a research question (write)")
     add_write_arguments(add_research, data=True)
@@ -427,6 +439,8 @@ def dispatch_write(vault: Vault, command: str, args: argparse.Namespace) -> dict
         return vault.import_media(args.file, metadata, args.expected_revision)
     if command == "delete-media":
         return vault.delete_media(args.id, args.expected_revision)
+    if command == "extract-snapshots":
+        return vault.extract_snapshot_texts(args.expected_revision)
     if command == "add-research":
         return vault.create_research(load_payload(args.data), args.expected_revision)
     if command == "update-research":
@@ -587,6 +601,14 @@ def main(argv: list[str] | None = None) -> int:
             print_json(vault.get_search(args.id))
         elif args.command == "search-searches":
             print_json(vault.search_searches(args.query))
+        elif args.command == "search-snapshots":
+            print_json(
+                vault.search_snapshots(
+                    args.query,
+                    source_id=args.source_id,
+                    dossier_id=args.dossier_id,
+                )
+            )
         elif args.command == "search-coverage":
             print_json(vault.search_coverage(args.person_id))
         elif args.command == "find-search-duplicates":
