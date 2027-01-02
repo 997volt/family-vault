@@ -26,6 +26,9 @@
   const DOSSIER_KINDS = new Set(["biography", "research", "document", "interview", "other"]);
   const MEDIA_KINDS = new Set(["image", "pdf", "audio", "video", "other"]);
   const RESEARCH_STATUS = new Set(["open", "in_progress", "resolved", "rejected"]);
+  const SEARCH_OUTCOMES = new Set(["found", "no_match", "partial", "blocked", "error"]);
+  const SEARCH_SCOPES = new Set(["person", "family", "place", "collection"]);
+  const SEARCH_PERFORMED_BY = new Set(["user", "agent", "unknown"]);
   const PRIVACY = new Set(["private", "family", "public"]);
   const ID_PATTERNS = {
     person: /^p_[A-Za-z0-9][A-Za-z0-9_-]*$/,
@@ -35,6 +38,7 @@
     dossier: /^d_[A-Za-z0-9][A-Za-z0-9_-]*$/,
     media: /^m_[A-Za-z0-9][A-Za-z0-9_-]*$/,
     research: /^q_[A-Za-z0-9][A-Za-z0-9_-]*$/,
+    search: /^w_[A-Za-z0-9][A-Za-z0-9_-]*$/,
   };
   const HASH_RE = /^sha256:[0-9a-f]{64}$/;
   const TEXT_ENCODER = new TextEncoder();
@@ -73,6 +77,7 @@
       dossiers: [],
       media: [],
       research: [],
+      searches: [],
     };
   }
 
@@ -204,6 +209,10 @@
       "citation",
       "accessed",
       "notes",
+      "provider",
+      "externalId",
+      "canonicalUrl",
+      "sourceType",
     ]) {
       out[field] = String(out[field] == null ? "" : out[field]);
     }
@@ -255,6 +264,120 @@
     return out;
   }
 
+  function searchStringList(value) {
+    if (value === null || value === undefined) return [];
+    let items;
+    if (typeof value === "string") items = value.split(",");
+    else if (Array.isArray(value)) items = value.map((item) => String(item));
+    else throw new Error("expected a list of strings");
+    const result = [];
+    const seen = new Set();
+    for (const item of items) {
+      const cleaned = item.trim();
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      result.push(cleaned);
+    }
+    return result;
+  }
+
+  function canonicalSearchFilterValue(value) {
+    if (typeof value === "string") return foldSearchText(value);
+    if (Array.isArray(value)) return value.map(canonicalSearchFilterValue);
+    if (isObject(value)) {
+      const out = {};
+      for (const key of Object.keys(value).sort()) {
+        out[key] = canonicalSearchFilterValue(value[key]);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  function canonicalSearchYear(value) {
+    if (value === null || value === undefined || value === "") return null;
+    if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
+      return Number(value.trim());
+    }
+    return value;
+  }
+
+  function searchKeyPayload(search) {
+    const query = isObject(search.query) ? search.query : {};
+    const names = [...new Set(
+      searchStringList(query.names).map(foldSearchText).filter(Boolean)
+    )].sort();
+    const places = [...new Set(
+      searchStringList(query.places).map(foldSearchText).filter(Boolean)
+    )].sort();
+    return {
+      v: 1,
+      provider: foldSearchText(search.provider),
+      collection: foldSearchText(search.collection),
+      raw: foldSearchText(query.raw),
+      names,
+      places,
+      dateFrom: canonicalSearchYear(query.dateFrom),
+      dateTo: canonicalSearchYear(query.dateTo),
+      filters: canonicalSearchFilterValue(isObject(query.filters) ? query.filters : {}),
+    };
+  }
+
+  function stableJson(value) {
+    if (value === null || typeof value !== "object") {
+      return JSON.stringify(value === undefined ? null : value);
+    }
+    if (Array.isArray(value)) {
+      return `[${value.map(stableJson).join(",")}]`;
+    }
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
+  }
+
+  function computeSearchKey(search) {
+    return sha256TextSync(stableJson(searchKeyPayload(search)));
+  }
+
+  function normalizeSearch(value) {
+    if (!isObject(value)) throw new Error("search must be an object");
+    const out = clone(value);
+    out.id = String(out.id == null ? "" : out.id);
+    out.provider = foldSearchText(out.provider);
+    out.collection = foldSearchText(out.collection);
+    out.scope = out.scope || "person";
+    for (const field of ["subjectIds", "researchIds", "sourceIds", "dossierIds"]) {
+      out[field] = searchStringList(out[field]);
+    }
+    const queryValue = out.query == null ? {} : out.query;
+    if (!isObject(queryValue)) throw new Error("search query must be an object");
+    const query = clone(queryValue);
+    query.raw = String(query.raw == null ? "" : query.raw);
+    query.names = searchStringList(query.names);
+    query.places = searchStringList(query.places);
+    query.dateFrom = canonicalSearchYear(query.dateFrom);
+    query.dateTo = canonicalSearchYear(query.dateTo);
+    const filters = query.filters == null ? {} : query.filters;
+    if (!isObject(filters)) throw new Error("search query.filters must be an object");
+    query.filters = clone(filters);
+    out.query = query;
+    for (const field of [
+      "performedAt",
+      "performedBy",
+      "outcome",
+      "blockedReason",
+      "resultSummary",
+      "coverageNote",
+      "reviewAfter",
+      "retryOf",
+      "notes",
+    ]) {
+      out[field] = String(out[field] == null ? "" : out[field]);
+    }
+    if (!out.performedBy) out.performedBy = "unknown";
+    out.queryKey = computeSearchKey(out);
+    return out;
+  }
+
   function normalizeIndex(raw) {
     if (!isObject(raw)) throw new Error("index must be an object");
     if (raw.schema !== SCHEMA) {
@@ -276,6 +399,7 @@
       dossiers: normalizeDossier,
       media: normalizeMedia,
       research: normalizeResearch,
+      searches: normalizeSearch,
     };
     for (const [key, normalizer] of Object.entries(normalizers)) {
       const value = out[key];
@@ -483,6 +607,27 @@
     });
   }
 
+  function checkReviewDate(value, label, errors) {
+    if (typeof value !== "string") {
+      errors.push(`${label}: expected a string`);
+      return;
+    }
+    if (!value) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      errors.push(`${label}: expected YYYY-MM-DD`);
+      return;
+    }
+    const [year, month, day] = value.split("-").map(Number);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (
+      parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() !== month - 1 ||
+      parsed.getUTCDate() !== day
+    ) {
+      errors.push(`${label}: invalid calendar date`);
+    }
+  }
+
   function checkId(value, kind, label, seen, errors) {
     if (typeof value !== "string" || !ID_PATTERNS[kind].test(value)) {
       errors.push(`${label}: invalid ${kind} id ${JSON.stringify(value)}`);
@@ -518,7 +663,7 @@
       }
     }
     const collections = {};
-    for (const key of ["people", "relationships", "events", "sources", "dossiers", "media", "research"]) {
+    for (const key of ["people", "relationships", "events", "sources", "dossiers", "media", "research", "searches"]) {
       if (!Array.isArray(index[key])) {
         errors.push(`${key}: expected a list`);
         collections[key] = [];
@@ -533,6 +678,7 @@
     const dossiers = collections.dossiers.filter(isObject);
     const media = collections.media.filter(isObject);
     const research = collections.research.filter(isObject);
+    const searches = collections.searches.filter(isObject);
     for (const [key, collection] of Object.entries(collections)) {
       collection.forEach((item, position) => {
         if (!isObject(item)) errors.push(`${key}[${position}]: expected an object`);
@@ -546,6 +692,7 @@
     const dids = new Set();
     const mids = new Set();
     const qids = new Set();
+    const wids = new Set();
     for (const item of people) checkId(item.id, "person", "person", pids, errors);
     for (const item of relationships) checkId(item.id, "relationship", "relationship", rids, errors);
     for (const item of events) checkId(item.id, "event", "event", eids, errors);
@@ -553,13 +700,14 @@
     for (const item of dossiers) checkId(item.id, "dossier", "dossier", dids, errors);
     for (const item of media) checkId(item.id, "media", "media", mids, errors);
     for (const item of research) checkId(item.id, "research", "research", qids, errors);
+    for (const item of searches) checkId(item.id, "search", "search", wids, errors);
 
     for (const source of sources) {
       const label = `source ${source.id}`;
       if (typeof source.title !== "string" || !source.title.trim()) {
         errors.push(`${label}.title: must not be empty`);
       }
-      for (const field of ["author", "publication", "date", "url", "citation", "accessed", "notes"]) {
+      for (const field of ["author", "publication", "date", "url", "citation", "accessed", "notes", "provider", "externalId", "canonicalUrl", "sourceType"]) {
         if (typeof source[field] !== "string") errors.push(`${label}.${field}: expected a string`);
       }
     }
@@ -705,6 +853,94 @@
       }
       if (typeof dossier.createdAt !== "string") errors.push(`${label}.createdAt: expected a string`);
       if (typeof dossier.updatedAt !== "string") errors.push(`${label}.updatedAt: expected a string`);
+    }
+
+    for (const item of searches) {
+      const label = `search ${item.id}`;
+      if (typeof item.provider !== "string" || !item.provider.trim()) {
+        errors.push(`${label}.provider: must not be empty`);
+      }
+      if (typeof item.collection !== "string") {
+        errors.push(`${label}.collection: expected a string`);
+      }
+      if (!SEARCH_SCOPES.has(item.scope)) {
+        errors.push(`${label}.scope: expected one of ${[...SEARCH_SCOPES].join(", ")}`);
+      }
+      if (typeof item.performedAt !== "string" || !item.performedAt.trim()) {
+        errors.push(`${label}.performedAt: must not be empty`);
+      }
+      if (!SEARCH_PERFORMED_BY.has(item.performedBy)) {
+        errors.push(`${label}.performedBy: expected one of ${[...SEARCH_PERFORMED_BY].join(", ")}`);
+      }
+      if (!SEARCH_OUTCOMES.has(item.outcome)) {
+        errors.push(`${label}.outcome: expected one of ${[...SEARCH_OUTCOMES].join(", ")}`);
+      }
+      for (const field of ["blockedReason", "resultSummary", "coverageNote", "notes"]) {
+        if (typeof item[field] !== "string") errors.push(`${label}.${field}: expected a string`);
+      }
+      if (typeof item.reviewAfter !== "string") {
+        errors.push(`${label}.reviewAfter: expected a string`);
+      } else {
+        checkReviewDate(item.reviewAfter, `${label}.reviewAfter`, errors);
+      }
+      for (const [field, ids, kind] of [
+        ["subjectIds", pids, "person"],
+        ["sourceIds", sids, "source"],
+        ["dossierIds", dids, "dossier"],
+        ["researchIds", qids, "research"],
+      ]) {
+        if (!Array.isArray(item[field])) {
+          errors.push(`${label}.${field}: expected a list of strings`);
+          continue;
+        }
+        for (const value of item[field]) {
+          if (typeof value !== "string") errors.push(`${label}.${field}: expected strings`);
+          else if (!ids.has(value)) errors.push(`${label}: unknown ${kind} ${JSON.stringify(value)}`);
+        }
+      }
+      if (typeof item.retryOf !== "string") {
+        errors.push(`${label}.retryOf: expected a string`);
+      } else if (item.retryOf) {
+        if (item.retryOf === item.id) {
+          errors.push(`${label}.retryOf: a search cannot retry itself`);
+        } else if (!wids.has(item.retryOf)) {
+          errors.push(`${label}.retryOf: unknown search ${JSON.stringify(item.retryOf)}`);
+        }
+      }
+      const query = item.query;
+      if (!isObject(query)) {
+        errors.push(`${label}.query: expected an object`);
+      } else {
+        if (typeof query.raw !== "string") errors.push(`${label}.query.raw: expected a string`);
+        for (const field of ["names", "places"]) {
+          if (!Array.isArray(query[field])) {
+            errors.push(`${label}.query.${field}: expected a list of strings`);
+            continue;
+          }
+          query[field].forEach((value, index) => {
+            if (typeof value !== "string") {
+              errors.push(`${label}.query.${field}[${index}]: expected a string`);
+            }
+          });
+        }
+        for (const field of ["dateFrom", "dateTo"]) {
+          const value = query[field];
+          if (value !== null && value !== undefined && !isInt(value)) {
+            errors.push(`${label}.query.${field}: expected an integer or null`);
+          }
+        }
+        if (isInt(query.dateFrom) && isInt(query.dateTo) && query.dateFrom > query.dateTo) {
+          errors.push(`${label}.query: dateFrom must not exceed dateTo`);
+        }
+        if (!isObject(query.filters)) {
+          errors.push(`${label}.query.filters: expected an object`);
+        }
+      }
+      if (typeof item.queryKey !== "string" || !HASH_RE.test(item.queryKey)) {
+        errors.push(`${label}.queryKey: expected sha256:<64 hex characters>`);
+      } else if (item.queryKey !== computeSearchKey(item)) {
+        errors.push(`${label}.queryKey: does not match canonical query`);
+      }
     }
 
     for (const item of media) {
@@ -949,7 +1185,9 @@
       .toLowerCase()
       .replace(/ł/g, "l")
       .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "");
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
   }
 
   function searchPeople(index, query) {
@@ -1070,6 +1308,112 @@
     }
     const research = cache.research.filter(matches).map((entry) => entry.item);
     return { query, people, events, sources, dossiers, research };
+  }
+
+  function todayIso() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function isFreshSearch(item, today = todayIso()) {
+    const reviewAfter = String(item.reviewAfter || "");
+    return !reviewAfter || reviewAfter >= today;
+  }
+
+  function findFreshSearchDuplicates(index, candidate, excludeId = null, today = todayIso()) {
+    const normalized = normalizeSearch(candidate);
+    const candidateSubjects = new Set(normalized.subjectIds || []);
+    return (index.searches || []).filter((item) => {
+      if (!isObject(item) || item.queryKey !== normalized.queryKey) return false;
+      if (excludeId && item.id === excludeId) return false;
+      if (!isFreshSearch(item, today)) return false;
+      const existingSubjects = new Set(item.subjectIds || []);
+      if (candidateSubjects.size === existingSubjects.size &&
+          [...candidateSubjects].every((value) => existingSubjects.has(value))) {
+        return true;
+      }
+      return candidateSubjects.size > 0 && existingSubjects.size > 0 &&
+        [...candidateSubjects].every((value) => existingSubjects.has(value));
+    });
+  }
+
+  function searchCoverage(index, personId = null) {
+    const today = todayIso();
+    const rows = new Map();
+    const counts = new Map();
+    (index.searches || []).forEach((item, order) => {
+      if (!isObject(item)) return;
+      for (const subject of item.subjectIds || []) {
+        if (personId && subject !== personId) continue;
+        const key = `${subject}\u0000${item.provider || ""}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+        const previous = rows.get(key);
+        const currentPerformed = String(item.performedAt || "");
+        const previousPerformed = previous ? String(previous.lastPerformedAt || "") : "";
+        if (!previous || currentPerformed > previousPerformed ||
+            (currentPerformed === previousPerformed && order > previous._order)) {
+          rows.set(key, {
+            personId: subject,
+            provider: item.provider || "",
+            lastSearchId: item.id || "",
+            lastPerformedAt: item.performedAt || "",
+            lastOutcome: item.outcome || "",
+            reviewAfter: item.reviewAfter || "",
+            stale: Boolean(item.reviewAfter && String(item.reviewAfter) < today),
+            _order: order,
+          });
+        }
+      }
+    });
+    return [...rows.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, row]) => {
+      const { _order, ...rest } = row;
+      return { ...rest, searchCount: counts.get(key) || 0 };
+    });
+  }
+
+  function findSourceDuplicates(index, candidate, excludeId = null) {
+    const normalized = normalizeSource(candidate);
+    const provider = foldSearchText(normalized.provider);
+    const externalId = String(normalized.externalId || "").trim();
+    const urlKey = String(normalized.canonicalUrl || normalized.url || "").trim();
+    const titleKey = [
+      foldSearchText(normalized.title),
+      foldSearchText(normalized.author),
+      foldSearchText(normalized.date),
+    ].join("\u001f");
+    const matches = [];
+    const seen = new Set();
+    const add = (item) => {
+      if (item.id && !seen.has(item.id)) {
+        seen.add(item.id);
+        matches.push(item);
+      }
+    };
+    const sources = index.sources || [];
+    if (provider && externalId) {
+      for (const item of sources) {
+        if (item.id === excludeId) continue;
+        if (foldSearchText(item.provider) === provider &&
+            String(item.externalId || "").trim() === externalId) add(item);
+      }
+    }
+    if (urlKey) {
+      for (const item of sources) {
+        if (item.id === excludeId) continue;
+        if (String(item.canonicalUrl || item.url || "").trim() === urlKey) add(item);
+      }
+    }
+    if (titleKey.split("\u001f")[0]) {
+      for (const item of sources) {
+        if (item.id === excludeId) continue;
+        const currentKey = [
+          foldSearchText(item.title),
+          foldSearchText(item.author),
+          foldSearchText(item.date),
+        ].join("\u001f");
+        if (currentKey === titleKey) add(item);
+      }
+    }
+    return matches;
   }
 
   function safeUrl(url) {
@@ -1227,6 +1571,70 @@
     flushParagraph();
     flushList();
     return html.join("\n");
+  }
+
+  function sha256TextSync(text) {
+    const bytes = TEXT_ENCODER.encode(String(text));
+    const bitLength = bytes.length * 8;
+    const paddedLength = ((bytes.length + 9 + 63) >> 6) << 6;
+    const padded = new Uint8Array(paddedLength);
+    padded.set(bytes);
+    padded[bytes.length] = 0x80;
+    const view = new DataView(padded.buffer);
+    view.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000), false);
+    view.setUint32(paddedLength - 4, bitLength >>> 0, false);
+    const K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    const rotr = (value, bits) => (value >>> bits) | (value << (32 - bits));
+    let h0 = 0x6a09e667;
+    let h1 = 0xbb67ae85;
+    let h2 = 0x3c6ef372;
+    let h3 = 0xa54ff53a;
+    let h4 = 0x510e527f;
+    let h5 = 0x9b05688c;
+    let h6 = 0x1f83d9ab;
+    let h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+    for (let offset = 0; offset < paddedLength; offset += 64) {
+      for (let index = 0; index < 16; index += 1) {
+        w[index] = view.getUint32(offset + index * 4, false);
+      }
+      for (let index = 16; index < 64; index += 1) {
+        const s0 = rotr(w[index - 15], 7) ^ rotr(w[index - 15], 18) ^ (w[index - 15] >>> 3);
+        const s1 = rotr(w[index - 2], 17) ^ rotr(w[index - 2], 19) ^ (w[index - 2] >>> 10);
+        w[index] = (w[index - 16] + s0 + w[index - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let index = 0; index < 64; index += 1) {
+        const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + s1 + ch + K[index] + w[index]) >>> 0;
+        const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (s0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0;
+      h1 = (h1 + b) >>> 0;
+      h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0;
+      h5 = (h5 + f) >>> 0;
+      h6 = (h6 + g) >>> 0;
+      h7 = (h7 + h) >>> 0;
+    }
+    return "sha256:" + [h0, h1, h2, h3, h4, h5, h6, h7]
+      .map((value) => value.toString(16).padStart(8, "0"))
+      .join("");
   }
 
   async function sha256Hex(bytes) {
@@ -1810,6 +2218,9 @@
     SEX,
     EVENT_TYPES,
     DOSSIER_KINDS,
+    SEARCH_OUTCOMES,
+    SEARCH_SCOPES,
+    SEARCH_PERFORMED_BY,
     TREE_CARD_WIDTH,
     TREE_CARD_HEIGHT,
     TREE_HGAP,
@@ -1823,7 +2234,9 @@
     normalizeSource,
     normalizeDossier,
     normalizeMedia,
+    normalizeSearch,
     normalizeIndex,
+    computeSearchKey,
     emptyIndex,
     validateIndex,
     polishPlural,
@@ -1837,9 +2250,13 @@
     searchDossiers,
     searchAll,
     buildSearchIndex,
+    findFreshSearchDuplicates,
+    searchCoverage,
+    findSourceDuplicates,
     safeUrl,
     renderMarkdown,
     sha256Hex,
+    sha256TextSync,
     decodeUtf8,
     readZip,
     writeZip,

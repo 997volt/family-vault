@@ -57,6 +57,10 @@ async function makeFixture() {
         citation: "",
         accessed: "",
         notes: "",
+        provider: "",
+        externalId: "",
+        canonicalUrl: "",
+        sourceType: "",
       },
     ],
     relationships: [
@@ -103,6 +107,7 @@ async function makeFixture() {
     ],
     media: [],
     research: [],
+    searches: [],
   };
   return {
     index,
@@ -548,4 +553,150 @@ test("builds and reuses a search index for a larger synthetic vault", async () =
   const result = core.searchAll(bigIndex, fixture.files, "needle", cache);
   assert.equal(result.people.length, 1);
   assert.equal(result.people[0].id, "p_big_1999");
+});
+
+test("hashes search text with a synchronous SHA-256 compatible with Python", () => {
+  assert.equal(
+    core.sha256TextSync("abc"),
+    "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  );
+});
+
+test("normalizes and validates search ledger records with matching query keys", async () => {
+  const fixture = await makeFixture();
+  const raw = {
+    id: "w_one",
+    provider: "Geneteka",
+    collection: "Baptisms",
+    scope: "person",
+    subjectIds: ["p_one"],
+    query: {
+      raw: "Hałaburda 1900",
+      names: ["Hałaburda", "Hałaburdzin"],
+      places: ["Warszawa"],
+      dateFrom: 1900,
+      dateTo: 1915,
+      filters: { parish: "Św. Wojciech" },
+    },
+    performedAt: "2027-01-01T16:00:00+00:00",
+    performedBy: "agent",
+    outcome: "no_match",
+    reviewAfter: "2999-01-01",
+  };
+  const normalized = core.normalizeSearch(raw);
+  assert.equal(
+    normalized.queryKey,
+    "sha256:faea88745e718ade56b3a25d9fdaf7fced5d8a94d3b73a00440574eff4ebb0bc"
+  );
+  const variant = core.normalizeSearch({
+    ...raw,
+    provider: "  GENETEKA ",
+    query: {
+      ...raw.query,
+      raw: "halaburda   1900",
+      names: ["HALABURDZIN", "halaburda"],
+      places: ["warszawa"],
+      dateFrom: "1900",
+      filters: { parish: "sw. wojciech" },
+    },
+  });
+  assert.equal(variant.queryKey, normalized.queryKey);
+  const other = core.normalizeSearch({ ...raw, provider: "Other" });
+  assert.notEqual(other.queryKey, normalized.queryKey);
+
+  fixture.index.searches.push(normalized);
+  let report = core.validateIndex(fixture.index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, true, report.errors.join("; "));
+
+  const bad = core.normalizeSearch({
+    ...raw,
+    id: "w_bad",
+    subjectIds: ["p_missing"],
+    outcome: "not-a-status",
+    reviewAfter: "tomorrow",
+  });
+  fixture.index.searches.push(bad);
+  report = core.validateIndex(fixture.index, fixture.files, fixture.hashes);
+  assert.equal(report.ok, false);
+  const errors = report.errors.join("\n");
+  for (const fragment of ["unknown person", "outcome", "reviewAfter"]) {
+    assert.match(errors, new RegExp(fragment));
+  }
+
+  const fixtureTwo = await makeFixture();
+  fixtureTwo.index.searches.push({ ...normalized, queryKey: "sha256:" + "0".repeat(64) });
+  report = core.validateIndex(fixtureTwo.index, fixtureTwo.files, fixtureTwo.hashes);
+  assert.equal(report.ok, false);
+  assert.match(report.errors.join("\n"), /queryKey/);
+});
+
+test("finds fresh search duplicates and derives person/provider coverage", async () => {
+  const fixture = await makeFixture();
+  const base = {
+    provider: "geneteka",
+    subjectIds: ["p_one"],
+    query: { raw: "Synthetic query", names: ["Synthetic"], dateFrom: 1900, dateTo: 1910 },
+    performedAt: "2027-01-01T12:00:00+00:00",
+    performedBy: "agent",
+    outcome: "no_match",
+  };
+  const stale = core.normalizeSearch({
+    ...base,
+    id: "w_stale",
+    reviewAfter: "2000-01-01",
+  });
+  const fresh = core.normalizeSearch({
+    ...base,
+    id: "w_fresh",
+    performedAt: "2027-01-02T12:00:00+00:00",
+    reviewAfter: "2999-01-01",
+  });
+  const otherProvider = core.normalizeSearch({
+    ...base,
+    id: "w_other",
+    provider: "familysearch",
+    performedAt: "2027-01-02T12:00:00+00:00",
+  });
+  fixture.index.searches = [stale, fresh, otherProvider];
+
+  const duplicates = core.findFreshSearchDuplicates(fixture.index, { ...base, outcome: "found" }, null, "2027-01-03");
+  assert.deepEqual(duplicates.map((item) => item.id), ["w_fresh"]);
+
+  const coverage = core.searchCoverage(fixture.index, "p_one");
+  assert.equal(coverage.length, 2);
+  const geneteka = coverage.find((row) => row.provider === "geneteka");
+  assert.equal(geneteka.lastSearchId, "w_fresh");
+  assert.equal(geneteka.searchCount, 2);
+  assert.equal(geneteka.stale, false);
+  assert.equal(coverage.find((row) => row.provider === "familysearch").lastOutcome, "no_match");
+  assert.equal(core.searchCoverage(fixture.index, "p_missing").length, 0);
+});
+
+test("finds source duplicate candidates from dedupe fields and fallback identity", async () => {
+  const fixture = await makeFixture();
+  fixture.index.sources[0] = core.normalizeSource({
+    ...fixture.index.sources[0],
+    provider: "Archive",
+    externalId: "A-1",
+    canonicalUrl: "https://example.test/record/1",
+    sourceType: "record",
+  });
+  const byExternal = core.findSourceDuplicates(fixture.index, {
+    title: "Different title",
+    provider: " archive ",
+    externalId: "A-1",
+  });
+  assert.deepEqual(byExternal.map((item) => item.id), ["s_one"]);
+  const byUrl = core.findSourceDuplicates(fixture.index, {
+    title: "Different title",
+    url: "https://example.test/record/1",
+  });
+  assert.deepEqual(byUrl.map((item) => item.id), ["s_one"]);
+  const byIdentity = core.findSourceDuplicates(fixture.index, {
+    title: " SYNTHETIC SOURCE ",
+    author: "",
+    date: "",
+  });
+  assert.deepEqual(byIdentity.map((item) => item.id), ["s_one"]);
+  assert.deepEqual(core.findSourceDuplicates(fixture.index, { title: "No match" }), []);
 });
