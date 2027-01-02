@@ -13,7 +13,8 @@ Phase 10 adds source snapshots linked through media, capture metadata and link s
 Phase 11 adds a derived, network-free link and snapshot review API.
 Phase 12 adds derived snapshot text extraction and searchable source snapshots.
 Phase 13 adds snapshot timelines and word-level text-change review.
+Phase 14 adds per-source review intervals and a refresh/review workflow.
 This package deliberately contains no user data.
 """
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"
