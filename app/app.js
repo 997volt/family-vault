@@ -40,6 +40,24 @@
     resolved: "rozstrzygnięte",
     rejected: "odrzucone",
   };
+  const SEARCH_OUTCOME_PL = {
+    found: "znaleziono",
+    no_match: "brak wyniku",
+    partial: "częściowo",
+    blocked: "zablokowane",
+    error: "błąd",
+  };
+  const SEARCH_SCOPE_PL = {
+    person: "osoba",
+    family: "rodzina",
+    place: "miejsce",
+    collection: "kolekcja",
+  };
+  const SEARCH_PERFORMED_BY_PL = {
+    user: "użytkownik",
+    agent: "agent",
+    unknown: "nieznany",
+  };
   const DATEQ_PL = {
     exact: "dokładna",
     approx: "około",
@@ -65,6 +83,7 @@
     dossier: "Dokument",
     media: "Media",
     research: "Badanie",
+    search: "Kwerenda",
   };
   const VALIDATION_FIELD_PL = {
     schema: "schemat",
@@ -77,6 +96,29 @@
     dossiers: "dokumenty",
     media: "media",
     research: "badania",
+    searches: "kwerendy",
+    search: "kwerenda",
+    provider: "serwis",
+    collection: "zbiór",
+    scope: "zakres",
+    researchIds: "badania",
+    query: "zapytanie",
+    raw: "zapis zapytania",
+    names: "nazwiska",
+    places: "miejsca",
+    dateFrom: "rok od",
+    dateTo: "rok do",
+    filters: "filtry",
+    queryKey: "klucz zapytania",
+    performedAt: "data wykonania",
+    performedBy: "wykonawca",
+    outcome: "wynik",
+    blockedReason: "powód blokady",
+    resultSummary: "podsumowanie wyniku",
+    coverageNote: "uwaga o pokryciu",
+    sourceIds: "źródła",
+    reviewAfter: "sprawdzić po",
+    retryOf: "powtórzenie kwerendy",
     id: "identyfikator",
     displayName: "nazwa wyświetlana",
     altNames: "inne nazwiska",
@@ -129,6 +171,7 @@
     d: "dossier",
     m: "media",
     q: "research",
+    w: "search",
   };
 
   const state = {
@@ -148,6 +191,9 @@
     peopleLimit: 200,
     documentLimit: 200,
     searchLimit: 100,
+    ledgerPerson: "",
+    ledgerProvider: "",
+    ledgerOutcome: "",
     dirty: false,
   };
   let toastTimer = null;
@@ -724,7 +770,15 @@
   }
 
   function handleWorkspaceInput(event) {
-    if (!state.vault || !event.target || event.target.id !== "fullSearch") return;
+    if (!state.vault || !event.target) return;
+    if (["ledgerPersonFilter", "ledgerProviderFilter", "ledgerOutcomeFilter"].includes(event.target.id)) {
+      if (event.target.id === "ledgerPersonFilter") state.ledgerPerson = event.target.value;
+      if (event.target.id === "ledgerProviderFilter") state.ledgerProvider = event.target.value;
+      if (event.target.id === "ledgerOutcomeFilter") state.ledgerOutcome = event.target.value;
+      render();
+      return;
+    }
+    if (event.target.id !== "fullSearch") return;
     state.searchQuery = event.target.value;
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => {
@@ -953,7 +1007,156 @@
     if (!item) return;
     if (!window.confirm(`Usunąć badanie „${item.question || researchId}”?`)) return;
     state.vault.index.research = (state.vault.index.research || []).filter((entry) => entry.id !== researchId);
+    for (const search of state.vault.index.searches || []) {
+      search.researchIds = (search.researchIds || []).filter((id) => id !== researchId);
+    }
     afterEdit();
+  }
+
+  function deleteSearch(searchId) {
+    if (!state.vault) return;
+    const item = (state.vault.index.searches || []).find((entry) => entry.id === searchId);
+    if (!item) return;
+    if (!window.confirm(`Usunąć kwerendę „${item.provider || searchId}”?`)) return;
+    state.vault.index.searches = (state.vault.index.searches || []).filter((entry) => entry.id !== searchId);
+    for (const other of state.vault.index.searches) {
+      if (other.retryOf === searchId) other.retryOf = "";
+    }
+    afterEdit();
+  }
+
+  function openSearchEditor(searchId) {
+    const existing = searchId
+      ? (state.vault.index.searches || []).find((item) => item.id === searchId)
+      : null;
+    if (searchId && !existing) return;
+    const search = existing || {
+      provider: "",
+      collection: "",
+      scope: "person",
+      subjectIds: [],
+      researchIds: [],
+      query: { raw: "", names: [], places: [], dateFrom: null, dateTo: null, filters: {} },
+      performedAt: new Date().toISOString(),
+      performedBy: "user",
+      outcome: "no_match",
+      blockedReason: "",
+      resultSummary: "",
+      coverageNote: "",
+      sourceIds: [],
+      dossierIds: [],
+      reviewAfter: "",
+      retryOf: "",
+      notes: "",
+    };
+    const query = search.query || {};
+    const otherSearches = (state.vault.index.searches || [])
+      .filter((item) => !existing || item.id !== existing.id)
+      .sort((a, b) => String(b.performedAt || "").localeCompare(String(a.performedAt || "")));
+    const retryOptions = `<option value="">— brak —</option>` + otherSearches.map((item) =>
+      `<option value="${esc(item.id)}"${item.id === search.retryOf ? " selected" : ""}>${esc(`${item.provider || "?"} — ${(item.query && item.query.raw) || "(bez zapytania)"} (${item.performedAt || "?"})`)}</option>`
+    ).join("");
+    const body = `
+      <div class="form-grid">
+        <div class="field"><label for="ws_provider">Serwis/zbór</label><input id="ws_provider" value="${esc(search.provider || "")}" required></div>
+        <div class="field"><label for="ws_collection">Kolekcja (opcjonalnie)</label><input id="ws_collection" value="${esc(search.collection || "")}"></div>
+        <div class="field"><label for="ws_scope">Zakres</label><select id="ws_scope">${selectOptions(Object.keys(SEARCH_SCOPE_PL), SEARCH_SCOPE_PL, search.scope || "person")}</select></div>
+        <div class="field"><label for="ws_outcome">Wynik</label><select id="ws_outcome">${selectOptions(Object.keys(SEARCH_OUTCOME_PL), SEARCH_OUTCOME_PL, search.outcome || "no_match")}</select></div>
+        <div class="field"><label for="ws_performed_by">Wykonawca</label><select id="ws_performed_by">${selectOptions(Object.keys(SEARCH_PERFORMED_BY_PL), SEARCH_PERFORMED_BY_PL, search.performedBy || "user")}</select></div>
+        <div class="field"><label for="ws_performed_at">Data wykonania (ISO)</label><input id="ws_performed_at" value="${esc(search.performedAt || "")}"></div>
+        <div class="field full"><label for="ws_raw">Zapytanie (zapis dosłowny)</label><input id="ws_raw" value="${esc(query.raw || "")}"></div>
+        <div class="field full"><label for="ws_names">Nazwiska/warianty (przecinkami)</label><input id="ws_names" value="${esc((query.names || []).join(", "))}"></div>
+        <div class="field full"><label for="ws_places">Miejsca (przecinkami)</label><input id="ws_places" value="${esc((query.places || []).join(", "))}"></div>
+        <div class="field"><label for="ws_date_from">Rok od</label><input id="ws_date_from" type="number" value="${esc(query.dateFrom == null ? "" : query.dateFrom)}"></div>
+        <div class="field"><label for="ws_date_to">Rok do</label><input id="ws_date_to" type="number" value="${esc(query.dateTo == null ? "" : query.dateTo)}"></div>
+        <div class="field full"><label for="ws_filters">Filtry (JSON)</label><textarea id="ws_filters" rows="3">${esc(JSON.stringify(query.filters || {}, null, 2))}</textarea></div>
+        <div class="field full"><label for="ws_result_summary">Podsumowanie wyniku</label><textarea id="ws_result_summary" rows="3">${esc(search.resultSummary || "")}</textarea></div>
+        <div class="field full"><label for="ws_coverage_note">Uwaga o pokryciu</label><textarea id="ws_coverage_note" rows="2">${esc(search.coverageNote || "")}</textarea></div>
+        <div class="field full"><label for="ws_blocked_reason">Powód blokady (jeśli dotyczy)</label><input id="ws_blocked_reason" value="${esc(search.blockedReason || "")}"></div>
+        <div class="field"><label for="ws_review_after">Sprawdzić po (RRRR-MM-DD, opcjonalnie)</label><input id="ws_review_after" type="date" value="${esc(search.reviewAfter || "")}"></div>
+        <div class="field"><label for="ws_retry_of">Powtórzenie kwerendy</label><select id="ws_retry_of">${retryOptions}</select></div>
+        <div class="field full"><label for="ws_notes">Notatki</label><textarea id="ws_notes" rows="3">${esc(search.notes || "")}</textarea></div>
+        <div class="field full"><span>Osoby</span>${subjectCheckboxes(search.subjectIds || [], "ws_subjects")}</div>
+        <div class="field full"><span>Badania</span>${researchCheckboxes(search.researchIds || [], "ws_research")}</div>
+        <div class="field full"><span>Źródła</span>${sourceCheckboxes(search.sourceIds || [], "ws_sources")}</div>
+        <div class="field full"><span>Dokumenty</span>${dossierCheckboxes(search.dossierIds || [], "ws_dossiers")}</div>
+      </div>`;
+    openEditor(formShell(existing ? "Edytuj kwerendę" : "Nowa kwerenda", body, "Zapisz kwerendę"), true);
+    $("dialogSave").addEventListener("click", () => {
+      const provider = requireText("ws_provider", "Serwis/zbór jest wymagany.");
+      if (!provider) return;
+      const filtersRaw = textValue("ws_filters");
+      let filters = {};
+      if (filtersRaw) {
+        try {
+          filters = JSON.parse(filtersRaw);
+        } catch (error) {
+          showFieldError("Filtry muszą być poprawnym JSON-em.", "ws_filters");
+          return;
+        }
+        if (!filters || Array.isArray(filters) || typeof filters !== "object") {
+          showFieldError("Filtry muszą być obiektem JSON.", "ws_filters");
+          return;
+        }
+      }
+      const dateFromText = textValue("ws_date_from");
+      const dateToText = textValue("ws_date_to");
+      const candidate = Core.normalizeSearch({
+        id: existing ? existing.id : uniqueId("w"),
+        provider,
+        collection: textValue("ws_collection"),
+        scope: textValue("ws_scope") || "person",
+        subjectIds: checkedValues("ws_subjects"),
+        researchIds: checkedValues("ws_research"),
+        query: {
+          raw: textValue("ws_raw"),
+          names: splitComma(textValue("ws_names")),
+          places: splitComma(textValue("ws_places")),
+          dateFrom: dateFromText === "" ? null : Number(dateFromText),
+          dateTo: dateToText === "" ? null : Number(dateToText),
+          filters,
+        },
+        performedAt: textValue("ws_performed_at") || new Date().toISOString(),
+        performedBy: textValue("ws_performed_by") || "user",
+        outcome: textValue("ws_outcome") || "no_match",
+        blockedReason: textValue("ws_blocked_reason"),
+        resultSummary: textValue("ws_result_summary"),
+        coverageNote: textValue("ws_coverage_note"),
+        sourceIds: checkedValues("ws_sources"),
+        dossierIds: checkedValues("ws_dossiers"),
+        reviewAfter: textValue("ws_review_after"),
+        retryOf: textValue("ws_retry_of"),
+        notes: textValue("ws_notes"),
+      });
+      const validationError = firstValidationError("search", "searches", candidate);
+      if (validationError) {
+        const fieldId = validationError.includes(".query.dateFrom") ? "ws_date_from"
+          : validationError.includes(".query.dateTo") ? "ws_date_to"
+            : validationError.includes(".retryOf") ? "ws_retry_of"
+              : validationError.includes(".query.filters") ? "ws_filters"
+                : "ws_provider";
+        showFieldError(humanizeValidationMessage(validationError), fieldId);
+        return;
+      }
+      const duplicates = Core.findFreshSearchDuplicates(
+        state.vault.index,
+        candidate,
+        existing ? existing.id : null
+      );
+      if (duplicates.length && !candidate.retryOf) {
+        const question = `Istnieje świeża kwerenda z tym samym zapytaniem (${duplicates.map((item) => item.id).join(", ")}). Zapisać mimo to?`;
+        if (!window.confirm(question)) return;
+      }
+      if (existing) {
+        Object.assign(existing, candidate);
+      } else {
+        state.vault.index.searches = state.vault.index.searches || [];
+        state.vault.index.searches.push(candidate);
+      }
+      closeEditor();
+      afterEdit();
+      toast(existing ? "Zaktualizowano kwerendę." : "Dodano kwerendę.");
+    });
   }
 
   function openResearchEditor(researchId) {
@@ -1013,14 +1216,12 @@
   }
 
   function renderResearchView() {
-    const items = [...(state.vault.index.research || [])].sort((a, b) =>
+    const index = state.vault.index;
+    const items = [...(index.research || [])].sort((a, b) =>
       String(a.question || "").localeCompare(String(b.question || ""), "pl")
     );
     const newButton = '<button type="button" class="small primary" data-action="new-research">+ Nowe badanie</button>';
-    if (!items.length) {
-      return `<div class="panel"><div class="panel-head"><h2>Badania</h2>${newButton}</div><div class="empty"><strong>Brak pytań badawczych</strong>Dodaj pierwsze pytanie i hipotezę, aby uporządkować poszukiwania.</div></div>`;
-    }
-    const cards = items.map((item) => {
+    const researchCards = items.map((item) => {
       const subjects = (item.subjectIds || [])
         .map((id) => state.vault.maps.people.get(id))
         .filter(Boolean)
@@ -1040,7 +1241,107 @@
         </div>
       </article>`;
     }).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} ${plural(items.length, "pytanie", "pytania", "pytań")}</span>${newButton}</div><div class="research-list">${cards}</div></div>`;
+    const researchBody = items.length
+      ? `<div class="research-list">${researchCards}</div>`
+      : '<div class="empty"><strong>Brak pytań badawczych</strong>Dodaj pierwsze pytanie i hipotezę, aby uporządkować poszukiwania.</div>';
+    const researchPanel = `<div class="panel"><div class="panel-head"><h2>Badania</h2><span class="muted">${items.length} ${plural(items.length, "pytanie", "pytania", "pytań")}</span>${newButton}</div>${researchBody}</div>`;
+
+    const searches = [...(index.searches || [])].sort((a, b) =>
+      String(b.performedAt || "").localeCompare(String(a.performedAt || ""))
+    );
+    const providers = [...new Set(searches.map((item) => item.provider).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, "pl"));
+    const people = Core.sortPeople(index.people);
+    const personOptions = `<option value="">wszystkie osoby</option>` + people.map((person) =>
+      `<option value="${esc(person.id)}"${person.id === state.ledgerPerson ? " selected" : ""}>${esc(person.displayName || "NN")}</option>`
+    ).join("");
+    const providerOptions = `<option value="">wszystkie serwisy</option>` + providers.map((provider) =>
+      `<option value="${esc(provider)}"${provider === state.ledgerProvider ? " selected" : ""}>${esc(provider)}</option>`
+    ).join("");
+    const outcomeOptions = `<option value="">wszystkie wyniki</option>` + Object.keys(SEARCH_OUTCOME_PL).map((outcome) =>
+      `<option value="${esc(outcome)}"${outcome === state.ledgerOutcome ? " selected" : ""}>${esc(SEARCH_OUTCOME_PL[outcome])}</option>`
+    ).join("");
+    const filtersHtml = searches.length ? `
+      <div class="ledger-filters">
+        <label for="ledgerPersonFilter">Osoba<select id="ledgerPersonFilter">${personOptions}</select></label>
+        <label for="ledgerProviderFilter">Serwis<select id="ledgerProviderFilter">${providerOptions}</select></label>
+        <label for="ledgerOutcomeFilter">Wynik<select id="ledgerOutcomeFilter">${outcomeOptions}</select></label>
+      </div>` : "";
+    const visibleSearches = searches.filter((item) => {
+      if (state.ledgerPerson && !(item.subjectIds || []).includes(state.ledgerPerson)) return false;
+      if (state.ledgerProvider && item.provider !== state.ledgerProvider) return false;
+      if (state.ledgerOutcome && item.outcome !== state.ledgerOutcome) return false;
+      return true;
+    });
+    const searchCards = visibleSearches.map((item) => {
+      const query = item.query || {};
+      const dateRange = [query.dateFrom, query.dateTo].filter((value) => value !== null && value !== undefined).join("–");
+      const researchLinks = (item.researchIds || []).map((id) => {
+        const researchItem = (index.research || []).find((entry) => entry.id === id);
+        return researchItem
+          ? `<button type="button" class="link-button" data-open-tab="research">${esc(researchItem.question || id)}</button>`
+          : `<span class="muted">${esc(id)}</span>`;
+      }).join(", ");
+      const sourceLinksHtml = (item.sourceIds || []).map(sourceLink).join(", ");
+      const dossierLinksHtml = (item.dossierIds || []).map(dossierLink).join(", ");
+      return `<article class="research-item ledger-item">
+        <div class="research-head">
+          <h3>${esc(item.provider || "(bez serwisu)")}${item.collection ? ` · ${esc(item.collection)}` : ""}</h3>
+          <span class="chip">${esc(SEARCH_OUTCOME_PL[item.outcome] || item.outcome)}</span>
+        </div>
+        ${query.raw ? `<p><strong>Zapytanie:</strong> ${esc(query.raw)}</p>` : ""}
+        ${(query.names || []).length ? `<div class="doc-meta">Nazwiska: ${esc(query.names.join(", "))}</div>` : ""}
+        ${(query.places || []).length ? `<div class="doc-meta">Miejsca: ${esc(query.places.join(", "))}</div>` : ""}
+        ${dateRange ? `<div class="doc-meta">Lata: ${esc(dateRange)}</div>` : ""}
+        <div class="doc-meta">${esc(item.performedAt || "")} · ${esc(SEARCH_PERFORMED_BY_PL[item.performedBy] || item.performedBy)} · zakres: ${esc(SEARCH_SCOPE_PL[item.scope] || item.scope)}</div>
+        ${(item.subjectIds || []).length ? `<div class="doc-meta">Osoby: ${(item.subjectIds || []).map(personLink).join(", ")}</div>` : ""}
+        ${item.resultSummary ? `<p>${esc(item.resultSummary)}</p>` : ""}
+        ${item.coverageNote ? `<p class="note">${esc(item.coverageNote)}</p>` : ""}
+        ${item.blockedReason ? `<p class="note">Powód blokady: ${esc(item.blockedReason)}</p>` : ""}
+        ${item.reviewAfter ? `<div class="doc-meta">Sprawdzić po: ${esc(item.reviewAfter)}</div>` : ""}
+        ${item.retryOf ? `<div class="doc-meta">Powtórzenie: ${esc(item.retryOf)}</div>` : ""}
+        ${researchLinks ? `<div class="doc-meta">Badania: ${researchLinks}</div>` : ""}
+        ${sourceLinksHtml ? `<div class="doc-meta">Źródła: ${sourceLinksHtml}</div>` : ""}
+        ${dossierLinksHtml ? `<div class="doc-meta">Dokumenty: ${dossierLinksHtml}</div>` : ""}
+        ${item.notes ? `<p class="note">${esc(item.notes)}</p>` : ""}
+        <div class="inline-actions">
+          <button type="button" class="small" data-action="edit-search" data-search-id="${esc(item.id)}">Edytuj</button>
+          <button type="button" class="small danger" data-action="delete-search" data-search-id="${esc(item.id)}">Usuń</button>
+        </div>
+      </article>`;
+    }).join("");
+    const coverage = Core.searchCoverage(index)
+      .filter((row) =>
+        (!state.ledgerPerson || row.personId === state.ledgerPerson) &&
+        (!state.ledgerProvider || row.provider === state.ledgerProvider) &&
+        (!state.ledgerOutcome || row.lastOutcome === state.ledgerOutcome)
+      );
+    const coverageRows = coverage.map((row) => `<div class="coverage-row">
+        <span>${personLink(row.personId)}</span>
+        <span>${esc(row.provider || "—")}</span>
+        <span>${esc(SEARCH_OUTCOME_PL[row.lastOutcome] || row.lastOutcome)}</span>
+        <span>${esc(row.lastPerformedAt || "—")}</span>
+        <span>${row.reviewAfter ? esc(row.reviewAfter) + (row.stale ? " · do ponowienia" : "") : "—"}</span>
+      </div>`).join("");
+    const coverageHtml = coverage.length ? `<div class="coverage-list">
+        <div class="coverage-row coverage-head"><span>Osoba</span><span>Serwis</span><span>Ostatni wynik</span><span>Kiedy</span><span>Sprawdzić po</span></div>
+        ${coverageRows}
+      </div>` : '<div class="empty">Brak kwerend powiązanych z osobami dla wybranych filtrów.</div>';
+    const searchCount = visibleSearches.length === searches.length
+      ? `${searches.length} ${plural(searches.length, "kwerenda", "kwerendy", "kwerend")}`
+      : `${visibleSearches.length} z ${searches.length} ${plural(searches.length, "kwerenda", "kwerendy", "kwerend")}`;
+    const searchBody = searches.length
+      ? `<div class="research-list">${searchCards || '<div class="empty">Brak kwerend dla wybranych filtrów.</div>'}</div>`
+      : '<div class="empty"><strong>Brak kwerend</strong>Zapisuj wyniki wyszukiwań, także negatywnych i zablokowanych, aby nie powtarzać ich w przyszłości.</div>';
+    const searchPanel = `<div class="panel">
+      <div class="panel-head"><h2>Dziennik kwerend</h2><span class="muted">${esc(searchCount)}</span>
+        <button type="button" class="small primary" data-action="new-search">+ Nowa kwerenda</button></div>
+      ${filtersHtml}
+      ${searchBody}
+      <h3>Pokrycie osoby × serwis</h3>
+      ${coverageHtml}
+    </div>`;
+    return researchPanel + searchPanel;
   }
 
   function formatBytes(bytes) {
@@ -1103,6 +1404,7 @@
       ["dossiers", "dokumenty", "dossier"],
       ["media", "media", "media"],
       ["research", "badania", "research"],
+      ["searches", "kwerendy", "search"],
     ];
     const parts = [];
     for (const [key, label, kind] of collections) {
@@ -1602,6 +1904,15 @@
       case "delete-research":
         if (dataset.researchId) deleteResearch(dataset.researchId);
         break;
+      case "new-search":
+        openSearchEditor(null);
+        break;
+      case "edit-search":
+        if (dataset.searchId) openSearchEditor(dataset.searchId);
+        break;
+      case "delete-search":
+        if (dataset.searchId) deleteSearch(dataset.searchId);
+        break;
       case "restore-history":
         if (dataset.historyPath) restoreHistory(dataset.historyPath);
         break;
@@ -1812,6 +2123,9 @@
     for (const research of index.research || []) {
       research.subjectIds = (research.subjectIds || []).filter((subjectId) => subjectId !== id);
     }
+    for (const search of index.searches || []) {
+      search.subjectIds = (search.subjectIds || []).filter((subjectId) => subjectId !== id);
+    }
     state.rootId = Core.defaultRootId(index);
     state.selectedPersonId = state.rootId;
     state.selectedDossierId = null;
@@ -1836,6 +2150,9 @@
     }
     for (const media of index.media || []) {
       if (media.sourceId === sourceId) media.sourceId = "";
+    }
+    for (const search of index.searches || []) {
+      search.sourceIds = (search.sourceIds || []).filter((reference) => reference !== sourceId);
     }
     state.selectedSourceId = null;
     afterEdit();
@@ -1869,6 +2186,9 @@
     state.vault.index.media = (state.vault.index.media || []).filter((item) => item.dossierId !== dossierId);
     for (const research of state.vault.index.research || []) {
       research.dossierIds = (research.dossierIds || []).filter((dossierRef) => dossierRef !== dossierId);
+    }
+    for (const search of state.vault.index.searches || []) {
+      search.dossierIds = (search.dossierIds || []).filter((dossierRef) => dossierRef !== dossierId);
     }
     state.selectedDossierId = null;
     afterEdit();
@@ -1904,6 +2224,7 @@
       ...index.dossiers.map((item) => item.id),
       ...(index.media || []).map((item) => item.id),
       ...(index.research || []).map((item) => item.id),
+      ...(index.searches || []).map((item) => item.id),
     ]);
     let id;
     do {
@@ -2049,6 +2370,16 @@
     if (!dossiers.length) return '<div class="check-empty">Brak dokumentów.</div>';
     return `<div class="check-grid">${dossiers.map((dossier) =>
       `<label><input type="checkbox" name="${esc(name)}" value="${esc(dossier.id)}"${selectedIds.includes(dossier.id) ? " checked" : ""}>${esc(dossier.title || "(bez tytułu)")}</label>`
+    ).join("")}</div>`;
+  }
+
+  function researchCheckboxes(selectedIds, name = "research") {
+    const items = [...(state.vault.index.research || [])].sort((a, b) =>
+      String(a.question || "").localeCompare(String(b.question || ""), "pl")
+    );
+    if (!items.length) return '<div class="check-empty">Brak badań.</div>';
+    return `<div class="check-grid">${items.map((item) =>
+      `<label><input type="checkbox" name="${esc(name)}" value="${esc(item.id)}"${selectedIds.includes(item.id) ? " checked" : ""}>${esc(item.question || "(bez pytania)")}</label>`
     ).join("")}</div>`;
   }
 
@@ -2568,12 +2899,23 @@
     const omittedDossierSet = new Set(omittedDossiers);
     source.dossiers = keptDossiers;
     source.media = keptMedia;
+    const omittedSearches = [];
+    if (privacy !== "private") {
+      for (const search of source.searches || []) omittedSearches.push(search.id);
+      source.searches = [];
+    }
     for (const research of source.research || []) {
       research.dossierIds = (research.dossierIds || []).filter((id) => !omittedDossierSet.has(id));
     }
     if (redactions.has("notes")) {
       for (const collection of ["people", "relationships", "sources", "research"]) {
         for (const item of source[collection] || []) item.notes = "";
+      }
+      for (const item of source.searches || []) {
+        item.notes = "";
+        item.resultSummary = "";
+        item.coverageNote = "";
+        item.blockedReason = "";
       }
     }
     if (redactions.has("urls")) {
@@ -2613,7 +2955,7 @@
     return {
       index: source,
       entries,
-      omitted: { dossiers: omittedDossiers, media: omittedMedia },
+      omitted: { dossiers: omittedDossiers, media: omittedMedia, searches: omittedSearches },
       redacted: [...redactions].sort(),
       report,
     };
@@ -2627,6 +2969,7 @@
       const details = [];
       if (result.omitted.dossiers.length) details.push(`Pominięto dokumenty: ${result.omitted.dossiers.join(", ")}`);
       if (result.omitted.media.length) details.push(`Pominięto media: ${result.omitted.media.join(", ")}`);
+      if (result.omitted.searches && result.omitted.searches.length) details.push(`Pominięto kwerendy: ${result.omitted.searches.join(", ")}`);
       if (result.redacted.length) details.push(`Wyczyszczone pola: ${result.redacted.join(", ")}`);
       if (details.length) {
         showReportDialog("Raport eksportu", `<p>Wybrano poziom: <strong>${esc(privacy)}</strong>.</p><ul>${details.map((item) => `<li>${esc(item)}</li>`).join("")}</ul><p class="field-note">Treść plików Markdown nie jest częściowo redagowana.</p>`);
@@ -3373,11 +3716,13 @@
       dossier: index.dossiers,
       media: index.media,
       research: index.research,
+      search: index.searches,
     };
     const item = (collections[kind] || []).find((entry) => entry.id === id);
     if (!item) return id;
     if (kind === "person") return item.displayName || "NN";
     if (kind === "research") return item.question || "(bez pytania)";
+    if (kind === "search") return `${item.provider || "?"} — ${(item.query && item.query.raw) || "(bez zapytania)"}`;
     if (kind === "event") return item.title || "(bez tytułu)";
     if (kind === "media") return item.title || item.file || "(bez nazwy)";
     return item.title || "(bez tytułu)";
@@ -3419,7 +3764,7 @@
         return `<button type="button" class="link-button" data-dossier-id="${esc(media.dossierId)}">${name}</button>`;
       }
     }
-    if (kind === "research") {
+    if (kind === "research" || kind === "search") {
       return `<button type="button" class="link-button" data-open-tab="research">${name}</button>`;
     }
     return `<span>${name}</span>`;
@@ -3464,6 +3809,10 @@
       "contentHash does not match file content": "suma kontrolna nie odpowiada treści pliku",
       "sizeBytes does not match file size": "rozmiar nie odpowiada rozmiarowi pliku",
       "death date must not precede birth date": "data śmierci nie może poprzedzać daty urodzenia",
+      "expected YYYY-MM-DD": "musi mieć format RRRR-MM-DD",
+      "a search cannot retry itself": "kwerenda nie może wskazywać sama siebie jako poprzedniej",
+      "does not match canonical query": "nie zgadza się z kanoniczną postacią zapytania",
+      "dateFrom must not exceed dateTo": "rok początkowy nie może być późniejszy niż końcowy",
     };
     if (Object.prototype.hasOwnProperty.call(exact, text)) return exact[text];
     let match;
@@ -3474,7 +3823,7 @@
     if ((match = /^expected (dossiers\/\S+)$/.exec(text))) return `oczekiwano pliku ${match[1]}`;
     if ((match = /^invalid ([a-z-]+) id (.+)$/.exec(text))) return `nieprawidłowy identyfikator (${match[1]}): ${match[2]}`;
     if ((match = /^duplicate id (.+)$/.exec(text))) return `zduplikowany identyfikator ${match[1]}`;
-    if ((match = /^unknown (parent|child|person|source|subject|dossier|personA|personB) (.+)$/.exec(text))) {
+    if ((match = /^unknown (parent|child|person|source|subject|dossier|personA|personB|research|search) (.+)$/.exec(text))) {
       const names = {
         parent: "nieznany rodzic",
         child: "nieznane dziecko",
@@ -3484,6 +3833,8 @@
         dossier: "nieznany dokument",
         personA: "nieznana osoba",
         personB: "nieznana osoba",
+        research: "nieznane badanie",
+        search: "nieznana kwerenda",
       };
       return `${names[match[1]] || "nieznana wartość"} ${match[2]}`;
     }
@@ -3496,7 +3847,7 @@
   }
 
   function replaceValidationIds(value) {
-    return String(value || "").replace(/"([psredmq]_[A-Za-z0-9_-]+)"/g, (match, id) => {
+    return String(value || "").replace(/"([psredmqw]_[A-Za-z0-9_-]+)"/g, (match, id) => {
       const kind = VALIDATION_ID_KINDS[id[0]];
       return kind ? `„${entityName(kind, id)}”` : match;
     });
@@ -3515,9 +3866,9 @@
   }
 
   function parseValidationEntity(raw) {
-    const match = /^(person|relationship|event|source|dossier|media|research) ([A-Za-z0-9_-]+)(.*)$/s.exec(raw);
+    const match = /^(person|relationship|event|source|dossier|media|research|search) ([A-Za-z0-9_-]+)(.*)$/s.exec(raw);
     if (match) return { kind: match[1], id: match[2], rest: match[3] };
-    const idOnly = /^([psredmq]_[A-Za-z0-9_-]+): (.*)$/s.exec(raw);
+    const idOnly = /^([psredmqw]_[A-Za-z0-9_-]+): (.*)$/s.exec(raw);
     if (idOnly) {
       const kind = VALIDATION_ID_KINDS[idOnly[1][0]];
       if (kind) return { kind, id: idOnly[1], rest: `: ${idOnly[2]}` };
@@ -3548,7 +3899,7 @@
 
   function humanizeImportError(message, displayNames = null) {
     const text = String(message || "");
-    if (/^(person|relationship|event|source|dossier|media|research) [A-Za-z0-9_-]+/.test(text)) {
+    if (/^(person|relationship|event|source|dossier|media|research|search) [A-Za-z0-9_-]+/.test(text)) {
       return humanizeValidationMessage(text, displayNames);
     }
     const yearMatch = /^(birth|death|burial)Year must be an integer$/.exec(text);
@@ -3610,7 +3961,7 @@
     if (state.tab === "tree") message = "Kliknij kartę osoby na drzewie lub wybierz osobę z listy.";
     else if (state.tab === "documents") message = "Wybierz dokument z listy.";
     else if (state.tab === "sources") message = "Wybierz źródło z listy.";
-    else if (state.tab === "research") message = "Pytania badawcze są widoczne w głównym panelu.";
+    else if (state.tab === "research") message = "Pytania badawcze i dziennik kwerend są widoczne w głównym panelu.";
     else if (state.tab === "history") message = "Kopie zapasowe i ich przywracanie są w głównym panelu.";
     else if (state.tab === "data") message = "Import struktur CSV/GEDCOM jest w głównym panelu.";
     else message = "Raport walidacji jest widoczny w głównym panelu.";
