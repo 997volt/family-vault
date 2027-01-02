@@ -244,6 +244,13 @@ def normalize_source(value: Any) -> dict[str, Any]:
         out[field] = str(out.get(field) or "")
     out["linkStatus"] = out.get("linkStatus") or "unknown"
     out["linkCheckedAt"] = str(out.get("linkCheckedAt") or "")
+    interval = out.get("reviewIntervalDays")
+    if interval in (None, ""):
+        out["reviewIntervalDays"] = 0
+    elif isinstance(interval, str) and re.fullmatch(r"\d+", interval.strip()):
+        out["reviewIntervalDays"] = int(interval.strip())
+    else:
+        out["reviewIntervalDays"] = interval
     return out
 
 

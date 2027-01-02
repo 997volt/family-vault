@@ -48,6 +48,7 @@ class SnapshotSchemaTests(unittest.TestCase):
         result = normalize_source({"title": "Synthetic source"})
         self.assertEqual(result["linkStatus"], "unknown")
         self.assertEqual(result["linkCheckedAt"], "")
+        self.assertEqual(result["reviewIntervalDays"], 0)
 
     def test_valid_source_snapshot_passes_validation(self) -> None:
         index = normalize_index(sample_index())
@@ -97,6 +98,12 @@ class SnapshotSchemaTests(unittest.TestCase):
         joined = "\n".join(report["errors"])
         self.assertIn("linkStatus", joined)
         self.assertIn("linkCheckedAt", joined)
+        index["sources"][0]["linkStatus"] = "unknown"
+        index["sources"][0]["linkCheckedAt"] = ""
+        index["sources"][0]["reviewIntervalDays"] = 99999
+        report = validate_index(index)
+        self.assertFalse(report["ok"])
+        self.assertIn("reviewIntervalDays", "\n".join(report["errors"]))
 
 
 if __name__ == "__main__":

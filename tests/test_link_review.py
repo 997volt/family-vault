@@ -140,6 +140,40 @@ class LinkReviewTests(unittest.TestCase):
             self.assertEqual(review["counts"]["withSnapshot"], 0)
             self.assertEqual(review["counts"]["withoutSnapshot"], 1)
 
+    def test_per_source_interval_and_snapshot_freshness(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = make_sample_vault(Path(tmp) / "vault")
+            vault.update_source(
+                "s_one",
+                {
+                    "url": "https://example.test/source",
+                    "linkStatus": "alive",
+                    "linkCheckedAt": "2027-01-01",
+                    "reviewIntervalDays": 30,
+                },
+            )
+            vault.import_media_bytes(
+                b"<html><body>Old snapshot</body></html>",
+                "snapshot.html",
+                {
+                    "sourceId": "s_one",
+                    "role": "source_snapshot",
+                    "capturedAt": "2027-01-01T10:00:00+00:00",
+                    "captureMethod": "html_save",
+                },
+            )
+            review = vault.link_review("2027-03-01")
+            row = review["sources"][0]
+            self.assertEqual(row["reviewIntervalDays"], 30)
+            self.assertEqual(row["reviewCutoff"], "2027-01-30")
+            self.assertTrue(row["stale"])
+            self.assertTrue(row["snapshotStale"])
+            self.assertTrue(row["singleSnapshot"])
+            self.assertEqual(review["counts"]["snapshotStale"], 1)
+            self.assertEqual(review["counts"]["singleSnapshot"], 1)
+            self.assertTrue(row["needsAttention"])
+            self.assertEqual(review["cutoff"], "2026-03-01")
+
     def test_review_rejects_invalid_today(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = make_sample_vault(Path(tmp) / "vault")

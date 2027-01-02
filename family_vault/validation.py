@@ -689,6 +689,11 @@ def validate_index(
             _check_string(source.get(field), f"{label}.{field}", errors)
         _check_enum(source.get("linkStatus"), LINK_STATUSES, f"{label}.linkStatus", errors)
         _check_review_date(source.get("linkCheckedAt"), f"{label}.linkCheckedAt", errors)
+        review_interval = source.get("reviewIntervalDays")
+        if not _is_int(review_interval) or not 0 <= review_interval <= 3650:
+            errors.append(
+                f"{label}.reviewIntervalDays: expected an integer from 0 to 3650"
+            )
 
     for person in people:
         label = f"person {person.get('id')}"

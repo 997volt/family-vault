@@ -734,9 +734,24 @@ class Vault:
                         str(media_items[-1][1].get("extractedText") or ""),
                     ).get("changed")
                 )
+            source_interval = source.get("reviewIntervalDays") or 0
+            interval_days = (
+                int(source_interval)
+                if isinstance(source_interval, int) and source_interval > 0
+                else LINK_REVIEW_MAX_AGE_DAYS
+            )
+            row_cutoff = today_date - timedelta(days=interval_days)
             unchecked = checked_date is None or status == "unknown"
-            stale = checked_date is not None and checked_date < cutoff
+            stale = checked_date is not None and checked_date < row_cutoff
             dead_or_changed = status in {"dead", "changed"}
+            snapshot_date: date | None = None
+            if latest_snapshot_at:
+                try:
+                    snapshot_date = date.fromisoformat(latest_snapshot_at[:10])
+                except ValueError:
+                    snapshot_date = None
+            snapshot_stale = snapshot_date is not None and snapshot_date < row_cutoff
+            single_snapshot = snapshot_count == 1
             rows.append(
                 {
                     "sourceId": source.get("id", ""),
@@ -744,15 +759,23 @@ class Vault:
                     "url": url,
                     "linkStatus": status,
                     "linkCheckedAt": checked_at,
+                    "reviewIntervalDays": interval_days,
+                    "reviewCutoff": row_cutoff.isoformat(),
                     "unchecked": unchecked,
                     "stale": stale,
                     "deadOrChanged": dead_or_changed,
                     "textChanged": text_changed,
                     "snapshotCount": snapshot_count,
                     "latestSnapshotAt": latest_snapshot_at,
+                    "snapshotStale": snapshot_stale,
+                    "singleSnapshot": single_snapshot,
                     "missingSnapshot": snapshot_count == 0,
                     "needsAttention": (
-                        unchecked or stale or dead_or_changed or text_changed
+                        unchecked
+                        or stale
+                        or dead_or_changed
+                        or text_changed
+                        or snapshot_stale
                     ),
                 }
             )
@@ -766,6 +789,8 @@ class Vault:
             "stale": sum(1 for row in rows if row["stale"]),
             "deadOrChanged": sum(1 for row in rows if row["deadOrChanged"]),
             "textChanged": sum(1 for row in rows if row["textChanged"]),
+            "snapshotStale": sum(1 for row in rows if row["snapshotStale"]),
+            "singleSnapshot": sum(1 for row in rows if row["singleSnapshot"]),
             "withSnapshot": sum(1 for row in rows if row["snapshotCount"] > 0),
             "withoutSnapshot": sum(1 for row in rows if row["missingSnapshot"]),
             "needsAttention": sum(1 for row in rows if row["needsAttention"]),
