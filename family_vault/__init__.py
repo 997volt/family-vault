@@ -8,7 +8,8 @@ Phase 5 adds Markdown import, safe ZIP/index export/import, and search support.
 Phase 6 adds media, research questions and safer reference cleanup.
 Phase 7 adds privacy-filtered exports, agent profiles, history helpers and CSV/GEDCOM import.
 Phase 8 adds structured export, backup packages and retry-safe import foundations.
+Phase 9 adds the private research search ledger, derived coverage and source deduplication fields.
 This package deliberately contains no user data.
 """
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
