@@ -27,17 +27,20 @@ except ImportError:  # pragma: no cover - exercised on non-POSIX systems
 
 from .schema import (
     ID_PATTERNS,
+    SEARCH_OUTCOMES,
     SchemaError,
     content_hash,
     content_size,
     dossier_file,
     empty_index,
+    fold_search_text,
     new_id,
     normalize_dossier,
     normalize_index,
     normalize_media,
     normalize_person,
     normalize_relationship,
+    normalize_search,
     normalize_source,
     utc_now,
 )
@@ -559,6 +562,7 @@ class Vault:
                 "dossiers": len(dossiers),
                 "media": len(media),
                 "research": len(index.get("research", [])),
+                "searches": 0 if self.hide_private else len(index.get("searches", [])),
             },
         }
 
@@ -624,6 +628,255 @@ class Vault:
             ]
             result.append(clone)
         return result
+
+    @staticmethod
+    def _today_iso() -> str:
+        return datetime.now(timezone.utc).date().isoformat()
+
+    @classmethod
+    def _search_is_fresh(cls, item: dict[str, Any], today: str | None = None) -> bool:
+        review_after = str(item.get("reviewAfter") or "")
+        if not review_after:
+            return True
+        return review_after >= (today or cls._today_iso())
+
+    @classmethod
+    def _fresh_duplicate_searches(
+        cls,
+        index: dict[str, Any],
+        candidate: dict[str, Any],
+        *,
+        exclude_id: str | None = None,
+        today: str | None = None,
+    ) -> list[dict[str, Any]]:
+        candidate_subjects = set(candidate.get("subjectIds") or [])
+        matches: list[dict[str, Any]] = []
+        for item in index.get("searches", []):
+            if not isinstance(item, dict):
+                continue
+            if exclude_id and item.get("id") == exclude_id:
+                continue
+            if item.get("queryKey") != candidate.get("queryKey"):
+                continue
+            if not cls._search_is_fresh(item, today):
+                continue
+            existing_subjects = set(item.get("subjectIds") or [])
+            if candidate_subjects == existing_subjects or (
+                candidate_subjects
+                and existing_subjects
+                and candidate_subjects.issubset(existing_subjects)
+            ):
+                matches.append(item)
+        return matches
+
+    @staticmethod
+    def _source_url_key(source: dict[str, Any]) -> str:
+        value = source.get("canonicalUrl") or source.get("url") or ""
+        return str(value).strip()
+
+    @classmethod
+    def _source_identity(cls, source: dict[str, Any]) -> tuple[str, str, str]:
+        provider = fold_search_text(source.get("provider"))
+        external_id = str(source.get("externalId") or "").strip()
+        title = fold_search_text(source.get("title"))
+        author = fold_search_text(source.get("author"))
+        date = fold_search_text(source.get("date"))
+        return provider, external_id, "\x1f".join((title, author, date))
+
+    def list_searches(
+        self,
+        *,
+        subject_id: str | None = None,
+        provider: str | None = None,
+        outcome: str | None = None,
+        query_key: str | None = None,
+    ) -> list[dict[str, Any]]:
+        index = self._load_valid_index()
+        if self.hide_private:
+            return []
+        if subject_id is not None and not any(
+            person["id"] == subject_id for person in index["people"]
+        ):
+            raise VaultError(f"person not found: {subject_id}")
+        if outcome is not None and outcome not in SEARCH_OUTCOMES:
+            raise VaultError(f"unknown search outcome: {outcome}")
+        provider_key = fold_search_text(provider) if provider is not None else None
+        result = []
+        for item in index.get("searches", []):
+            if subject_id is not None and subject_id not in item.get("subjectIds", []):
+                continue
+            if provider_key is not None and fold_search_text(item.get("provider")) != provider_key:
+                continue
+            if outcome is not None and item.get("outcome") != outcome:
+                continue
+            if query_key is not None and item.get("queryKey") != query_key:
+                continue
+            result.append(item)
+        return sorted(
+            result,
+            key=lambda item: (str(item.get("performedAt") or ""), str(item.get("id") or "")),
+            reverse=True,
+        )
+
+    def get_search(self, search_id: str) -> dict[str, Any]:
+        if self.hide_private:
+            raise VaultError(f"search not available: {search_id}")
+        return self._find_item(
+            self._load_valid_index().get("searches", []), search_id, "search"
+        )
+
+    def search_searches(self, query: str) -> list[dict[str, Any]]:
+        if self.hide_private:
+            return []
+        tokens = [token for token in fold_search_text(query).split() if token]
+        if not tokens:
+            return self.list_searches()
+        index = self._load_valid_index()
+        result = []
+        for item in index.get("searches", []):
+            query_value = item.get("query") if isinstance(item.get("query"), dict) else {}
+            filters = query_value.get("filters") or {}
+            try:
+                filters_text = json.dumps(filters, ensure_ascii=False, sort_keys=True)
+            except (TypeError, ValueError):
+                filters_text = ""
+            haystack = fold_search_text(
+                " ".join(
+                    [
+                        str(item.get("provider") or ""),
+                        str(item.get("collection") or ""),
+                        str(query_value.get("raw") or ""),
+                        *[str(value) for value in query_value.get("names") or []],
+                        *[str(value) for value in query_value.get("places") or []],
+                        str(item.get("outcome") or ""),
+                        str(item.get("performedBy") or ""),
+                        str(item.get("blockedReason") or ""),
+                        str(item.get("resultSummary") or ""),
+                        str(item.get("coverageNote") or ""),
+                        str(item.get("notes") or ""),
+                        filters_text,
+                    ]
+                )
+            )
+            if all(token in haystack for token in tokens):
+                result.append(item)
+        return result
+
+    def search_coverage(self, person_id: str | None = None) -> list[dict[str, Any]]:
+        index = self._load_valid_index()
+        if person_id is not None and not any(
+            person["id"] == person_id for person in index["people"]
+        ):
+            raise VaultError(f"person not found: {person_id}")
+        if self.hide_private:
+            return []
+        today = self._today_iso()
+        rows: dict[tuple[str, str], dict[str, Any]] = {}
+        counts: dict[tuple[str, str], int] = {}
+        for order, item in enumerate(index.get("searches", [])):
+            for subject in item.get("subjectIds", []):
+                if person_id is not None and subject != person_id:
+                    continue
+                key = (subject, str(item.get("provider") or ""))
+                counts[key] = counts.get(key, 0) + 1
+                previous = rows.get(key)
+                if previous is None or (
+                    str(item.get("performedAt") or ""),
+                    order,
+                ) > (
+                    str(previous.get("lastPerformedAt") or ""),
+                    int(previous.get("_order", -1)),
+                ):
+                    rows[key] = {
+                        "personId": subject,
+                        "provider": key[1],
+                        "lastSearchId": item.get("id", ""),
+                        "lastPerformedAt": item.get("performedAt", ""),
+                        "lastOutcome": item.get("outcome", ""),
+                        "reviewAfter": item.get("reviewAfter", ""),
+                        "stale": bool(
+                            item.get("reviewAfter")
+                            and str(item.get("reviewAfter")) < today
+                        ),
+                        "_order": order,
+                    }
+        result = []
+        for key in sorted(rows):
+            row = rows[key]
+            row["searchCount"] = counts[key]
+            row.pop("_order", None)
+            result.append(row)
+        return result
+
+    def find_search_duplicates(
+        self,
+        data: Any,
+        *,
+        exclude_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if not isinstance(data, dict):
+            raise VaultError("search data must be an object")
+        index = self._load_valid_index()
+        if self.hide_private:
+            return []
+        try:
+            candidate = normalize_search(data)
+        except SchemaError as exc:
+            raise VaultError(str(exc)) from exc
+        return [
+            dict(item)
+            for item in self._fresh_duplicate_searches(
+                index, candidate, exclude_id=exclude_id or str(data.get("id") or "") or None
+            )
+        ]
+
+    def find_source_duplicates(
+        self,
+        data: Any,
+        *,
+        exclude_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if not isinstance(data, dict):
+            raise VaultError("source data must be an object")
+        try:
+            candidate = normalize_source(data)
+        except SchemaError as exc:
+            raise VaultError(str(exc)) from exc
+        index = self._load_valid_index()
+        provider, external_id, title_key = self._source_identity(candidate)
+        url_key = self._source_url_key(candidate)
+        matches: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        def add(item: dict[str, Any]) -> None:
+            identifier = str(item.get("id") or "")
+            if identifier and identifier not in seen:
+                seen.add(identifier)
+                matches.append(dict(item))
+
+        if provider and external_id:
+            for item in index["sources"]:
+                if item.get("id") == exclude_id:
+                    continue
+                item_provider, item_external, _ = self._source_identity(item)
+                if item_provider == provider and item_external == external_id:
+                    add(item)
+        if url_key:
+            for item in index["sources"]:
+                if item.get("id") == exclude_id:
+                    continue
+                if self._source_url_key(item) == url_key:
+                    add(item)
+        title, _, _ = title_key.split("\x1f")
+        if title:
+            for item in index["sources"]:
+                if item.get("id") == exclude_id:
+                    continue
+                _, _, item_identity = self._source_identity(item)
+                # Match only when title, author and date all normalize identically.
+                if item_identity == title_key:
+                    add(item)
+        return matches
 
     def get_dossier(self, dossier_id: str) -> dict[str, Any]:
         index = self._load_valid_index()
@@ -1299,6 +1552,9 @@ class Vault:
                 "events": len(saved["events"]),
                 "sources": len(saved["sources"]),
                 "dossiers": len(saved["dossiers"]),
+                "media": len(saved.get("media", [])),
+                "research": len(saved.get("research", [])),
+                "searches": len(saved.get("searches", [])),
             },
             "warnings": report["warnings"],
         }
@@ -1355,6 +1611,12 @@ class Vault:
             if item.get("personId") == person_id:
                 item["personId"] = ""
         for item in index.get("research", []):
+            item["subjectIds"] = [
+                subject_id
+                for subject_id in item.get("subjectIds", [])
+                if subject_id != person_id
+            ]
+        for item in index.get("searches", []):
             item["subjectIds"] = [
                 subject_id
                 for subject_id in item.get("subjectIds", [])
@@ -1430,7 +1692,14 @@ class Vault:
     def create_source(
         self, data: Any, expected_revision: int | None = None
     ) -> dict[str, Any]:
-        return self._create_item("sources", "s", "source", data, expected_revision)
+        result = self._create_item("sources", "s", "source", data, expected_revision)
+        result["duplicateSourceIds"] = [
+            item["id"]
+            for item in self.find_source_duplicates(
+                result["source"], exclude_id=result["source"]["id"]
+            )
+        ]
+        return result
 
     def update_source(
         self,
@@ -1438,7 +1707,16 @@ class Vault:
         fields: Any,
         expected_revision: int | None = None,
     ) -> dict[str, Any]:
-        return self._update_item("sources", "source", source_id, fields, expected_revision)
+        result = self._update_item(
+            "sources", "source", source_id, fields, expected_revision
+        )
+        result["duplicateSourceIds"] = [
+            item["id"]
+            for item in self.find_source_duplicates(
+                result["source"], exclude_id=source_id
+            )
+        ]
+        return result
 
     def delete_source(
         self, source_id: str, expected_revision: int | None = None
@@ -1457,6 +1735,12 @@ class Vault:
         for item in index.get("media", []):
             if item.get("sourceId") == source_id:
                 item["sourceId"] = ""
+        for item in index.get("searches", []):
+            item["sourceIds"] = [
+                reference
+                for reference in item.get("sourceIds", [])
+                if reference != source_id
+            ]
         saved = self.save_index(index, expected_revision=base)
         return {
             "revision": saved["revision"],
@@ -1791,7 +2075,117 @@ class Vault:
     def delete_research(
         self, research_id: str, expected_revision: int | None = None
     ) -> dict[str, Any]:
-        return self._delete_item("research", "research", research_id, expected_revision)
+        index, base = self._load_for_write(expected_revision)
+        item = self._find_item(index["research"], research_id, "research")
+        index["research"] = [entry for entry in index["research"] if entry is not item]
+        for search in index.get("searches", []):
+            search["researchIds"] = [
+                reference
+                for reference in search.get("researchIds", [])
+                if reference != research_id
+            ]
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "deleted": {"type": "research", "id": research_id},
+        }
+
+    def create_search(
+        self,
+        data: Any,
+        expected_revision: int | None = None,
+        *,
+        allow_duplicate: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(data, dict):
+            raise VaultError("search data must be an object")
+        if not isinstance(allow_duplicate, bool):
+            raise VaultError("allowDuplicate must be a boolean")
+        if self.hide_private:
+            raise VaultError("search records are hidden by --hide-private")
+        index, base = self._load_for_write(expected_revision)
+        payload = dict(data)
+        if not payload.get("id"):
+            payload["id"] = self._generate_id(index, "searches", "w")
+        if any(item.get("id") == payload["id"] for item in index.get("searches", [])):
+            raise VaultError(f"search already exists: {payload['id']}")
+        if not payload.get("performedAt"):
+            payload["performedAt"] = utc_now()
+        try:
+            search = normalize_search(payload)
+        except SchemaError as exc:
+            raise VaultError(str(exc)) from exc
+        duplicates = self._fresh_duplicate_searches(index, search)
+        if duplicates and not allow_duplicate and not search.get("retryOf"):
+            ids = ", ".join(str(item.get("id")) for item in duplicates)
+            raise VaultError(
+                f"fresh duplicate search exists: {ids}; set retryOf or allowDuplicate"
+            )
+        index.setdefault("searches", []).append(search)
+        saved = self.save_index(index, expected_revision=base)
+        item = self._find_item(saved["searches"], search["id"], "search")
+        return {
+            "revision": saved["revision"],
+            "search": item,
+            "duplicateIds": [str(match.get("id")) for match in duplicates],
+        }
+
+    def update_search(
+        self,
+        search_id: str,
+        fields: Any,
+        expected_revision: int | None = None,
+        *,
+        allow_duplicate: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(allow_duplicate, bool):
+            raise VaultError("allowDuplicate must be a boolean")
+        if self.hide_private:
+            raise VaultError("search records are hidden by --hide-private")
+        cleaned = self._update_fields(fields, "search")
+        index, base = self._load_for_write(expected_revision)
+        item = self._find_item(index.get("searches", []), search_id, "search")
+        position = next(
+            pos for pos, entry in enumerate(index["searches"]) if entry is item
+        )
+        candidate = dict(item)
+        candidate.update(cleaned)
+        try:
+            search = normalize_search(candidate)
+        except SchemaError as exc:
+            raise VaultError(str(exc)) from exc
+        duplicates = self._fresh_duplicate_searches(
+            index, search, exclude_id=search_id
+        )
+        if duplicates and not allow_duplicate and not search.get("retryOf"):
+            ids = ", ".join(str(match.get("id")) for match in duplicates)
+            raise VaultError(
+                f"fresh duplicate search exists: {ids}; set retryOf or allowDuplicate"
+            )
+        index["searches"][position] = search
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "search": self._find_item(saved["searches"], search_id, "search"),
+            "duplicateIds": [str(match.get("id")) for match in duplicates],
+        }
+
+    def delete_search(
+        self, search_id: str, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        if self.hide_private:
+            raise VaultError("search records are hidden by --hide-private")
+        index, base = self._load_for_write(expected_revision)
+        item = self._find_item(index.get("searches", []), search_id, "search")
+        index["searches"] = [entry for entry in index["searches"] if entry is not item]
+        for other in index["searches"]:
+            if other.get("retryOf") == search_id:
+                other["retryOf"] = ""
+        saved = self.save_index(index, expected_revision=base)
+        return {
+            "revision": saved["revision"],
+            "deleted": {"type": "search", "id": search_id},
+        }
 
     def update_dossier(
         self,
@@ -1960,6 +2354,12 @@ class Vault:
                 if item.get("dossierId") != dossier_id
             ]
             for item in index.get("research", []):
+                item["dossierIds"] = [
+                    dossier_ref
+                    for dossier_ref in item.get("dossierIds", [])
+                    if dossier_ref != dossier_id
+                ]
+            for item in index.get("searches", []):
                 item["dossierIds"] = [
                     dossier_ref
                     for dossier_ref in item.get("dossierIds", [])
