@@ -53,5 +53,6 @@ Pokazać, jak zmieniała się treść źródła między kolejnymi kopiami i wyr�
 - [10-roadmap.md](10-roadmap.md)
 - [14-link-review.md](14-link-review.md)
 - [15-searchable-snapshots.md](15-searchable-snapshots.md)
+- [17-source-refresh.md](17-source-refresh.md)
 - [ADR 0016 — przeszukiwalne kopie](decisions/0016-searchable-snapshots.md)
 - [ADR 0017 — oś czasu kopii](decisions/0017-snapshot-timeline.md)

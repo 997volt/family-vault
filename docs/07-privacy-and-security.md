@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 13:** UI i CLI/MCP obsługują edycję, import/eksport, media i kopie źródeł, badania, dziennik kwerend, przegląd linków, wyszukiwanie tekstu kopii, oś czasu i porównanie kopii, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
+> **Stan Phase 14:** UI i CLI/MCP obsługują edycję, import/eksport, media i kopie źródeł, badania, dziennik kwerend, przegląd linków z interwałami źródeł, wyszukiwanie tekstu kopii, oś czasu i porównanie kopii, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
 
 ## 1. Model prywatności
 

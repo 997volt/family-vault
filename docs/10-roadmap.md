@@ -16,6 +16,7 @@
 - **Faza 11 — lokalny przegląd linków i kopii:** zakończona. Szczegóły: [14-link-review.md](14-link-review.md), [ADR 0015](decisions/0015-link-review.md).
 - **Faza 12 — przeszukiwalne kopie źródeł:** zakończona. Szczegóły: [15-searchable-snapshots.md](15-searchable-snapshots.md), [ADR 0016](decisions/0016-searchable-snapshots.md).
 - **Faza 13 — oś czasu kopii i przegląd zmian:** zakończona. Szczegóły: [16-snapshot-timeline.md](16-snapshot-timeline.md), [ADR 0017](decisions/0017-snapshot-timeline.md).
+- **Faza 14 — odświeżanie źródeł i przegląd:** zakończona. Szczegóły: [17-source-refresh.md](17-source-refresh.md), [ADR 0018](decisions/0018-source-refresh.md).
 - **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów i multimediów, szyfrowanie (odroczone).
 
 ## Faza 1 — fundament danych (zakończona)
@@ -230,6 +231,23 @@ Zrealizowany zakres:
 - `--hide-private` pomija prywatne kopie; brak zmian w plikach i hasłach.
 
 Testy: `tests/test_snapshot_diff.py`, `tests/test_snapshot_timeline.py` oraz testy JS w `app/tests/core.test.js`.
+
+## Faza 14 — odświeżanie źródeł i przegląd (zakończona)
+
+> **Status:** zrealizowane. Opis: [17-source-refresh.md](17-source-refresh.md); decyzje: [ADR 0018](decisions/0018-source-refresh.md).
+
+Cel: zamienić przegląd w kolejkę pracy z per-źródłowym interwałem, flagami nieświeżych/pojedynczych kopii i szybkim oznaczaniem sprawdzenia.
+
+Zrealizowany zakres:
+
+- `reviewIntervalDays` (0–3650; 0 = domyślne 365) w źródle, walidacji Python/JS i przeglądzie,
+- `reviewCutoff`, `snapshotStale`, `singleSnapshot` i liczniki; `needsAttention` obejmuje nieświeżą kopię,
+- filtry panelu **Przegląd linków** (wszystkie / wymagające uwagi / nieświeże kopie / tylko jedna kopia / bez kopii),
+- grupy **Nieświeże kopie** i **Tylko jedna kopia**, przycisk **Sprawdzone** w panelu i inspektorze źródła,
+- edycja interwału w edytorze źródła i podgląd w inspektorze; `--hide-private` liczy tylko widoczne kopie,
+- brak nowych pól poza źródłem, brak sieci i nowych zależności.
+
+Testy: `tests/test_link_review.py`, `tests/test_snapshot_schema.py` oraz testy JS w `app/tests/core.test.js`.
 
 ## Faza 11 — lokalny przegląd linków i kopii (zakończona)
 

@@ -1,6 +1,6 @@
 # Testy i kryteria akceptacji
 
-## Stan Phase 1–13
+## Stan Phase 1–14
 
 Testy używają wyłącznie danych syntetycznych:
 
@@ -189,6 +189,7 @@ Przed każdym commitem:
 - Faza 11: przegląd linków (`link_review`/`linkReview`/CLI/MCP) dla `unchecked`, `stale`, `dead`/`changed`, braku kopii, `today` i `--hide-private`; panel w zakładce **Źródła**, kliknięcie pozycji otwiera inspektor źródła.
 - Faza 12: ekstrakcja HTML/PDF/tekstu (`extract_snapshot_text`/`extractSnapshotText`), automatyczne wypełnianie `extractedText`, backfill `extract-snapshots`, wyszukiwanie `search-snapshots`/`search_snapshots`/`searchSnapshots` z filtrami źródła i dossier, sekcja `snapshots` w `search_all`, UI grupa **Kopie źródeł**, podgląd tekstu i przycisk wyodrębniania w inspektorze źródła.
 - Faza 13: porównanie tekstów kopii (`compare_snapshot_texts`/`compareSnapshotTexts`), oś czasu (`source_snapshot_timeline`/`snapshotTimeline`), porównanie par (`compare-snapshots`/`compare_snapshots`), `textChanged` w przeglądzie linków, UI **Historia zmian** i flaga zmienionej treści; `--hide-private` pomija prywatne kopie.
+- Faza 14: `reviewIntervalDays` (walidacja 0–3650), per-source `reviewCutoff`, `snapshotStale`, `singleSnapshot`, `needsAttention`; filtry i grupy panelu **Przegląd linków**, szybkie **Sprawdzone**, edycja interwału w źródle; `--hide-private` liczy tylko widoczne kopie.
 
 ## 9. Wydajność
 

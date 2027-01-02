@@ -130,7 +130,8 @@ Dwa warianty w jednej tablicy:
   "canonicalUrl": "",
   "sourceType": "",
   "linkStatus": "unknown",
-  "linkCheckedAt": ""
+  "linkCheckedAt": "",
+  "reviewIntervalDays": 0
 }
 ```
 
@@ -139,6 +140,7 @@ Dwa warianty w jednej tablicy:
 - Źródła mogą być przypięte do osoby, relacji, wydarzenia i dokumentu.
 - Opcjonalne pola deduplikacji (Faza 9): `provider`, `externalId`, `canonicalUrl`, `sourceType`. Kolejność sprawdzania duplikatu: `provider + externalId`, kanoniczny URL (lub `url`), znormalizowany tytuł + autor + data.
 - Pola linku (Faza 10): `linkStatus` (`unknown`, `alive`, `dead`, `changed`) i `linkCheckedAt` (`YYYY-MM-DD`). Służą do odnotowania martwego lub zmienionego linku; nie są wymagane.
+- `reviewIntervalDays` (Faza 14): liczba całkowita 0–3650; `0` oznacza domyślny przegląd co 365 dni, wartość dodatnia ustawia indywidualny interwał dla linku i najnowszej kopii.
 - Opcjonalnie w przyszłości: lokalne pliki źródłowe (PDF, skany) w `media/` i pole `file`.
 
 ### 2.5. Dokument (`Dossier` — metadane)

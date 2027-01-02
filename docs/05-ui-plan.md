@@ -1,6 +1,6 @@
 # Plan interfejsu użytkownika
 
-> **Stan Phase 13:** w `app/` działa odczyt, edycja, import/eksport Markdown/mediów/CSV/GEDCOM, nowy pusty vault, usuwanie dokumentów, badania i dziennik kwerend (lista, filtry, pokrycie i edytor w zakładce **Badania**), kopie źródeł z metadanymi i statusem linku w inspektorze źródła, panel przeglądu linków w zakładce **Źródła**, ekstrakcja i wyszukiwanie tekstu kopii (grupa **Kopie źródeł** w wyszukiwaniu), oś czasu i historia zmian kopii w inspektorze źródła, pełnotekstowe wyszukiwanie z indeksem, paginacja list, cofanie/ponawianie, eksport ZIP z filtrem prywatności, historia kopii z podglądem i paczką oraz dostępność klawiatury i fokusa. Zapis katalogowy wymaga File System Access API.
+> **Stan Phase 14:** w `app/` działa odczyt, edycja, import/eksport Markdown/mediów/CSV/GEDCOM, nowy pusty vault, usuwanie dokumentów, badania i dziennik kwerend (lista, filtry, pokrycie i edytor w zakładce **Badania**), kopie źródeł z metadanymi i statusem linku w inspektorze źródła, panel przeglądu linków z filtrami, grupami i szybkim **Sprawdzone** w zakładce **Źródła**, per-źródłowy interwał przeglądu, ekstrakcja i wyszukiwanie tekstu kopii (grupa **Kopie źródeł** w wyszukiwaniu), oś czasu i historia zmian kopii w inspektorze źródła, pełnotekstowe wyszukiwanie z indeksem, paginacja list, cofanie/ponawianie, eksport ZIP z filtrem prywatności, historia kopii z podglądem i paczką oraz dostępność klawiatury i fokusa. Zapis katalogowy wymaga File System Access API.
 
 ## 1. Zasady UI
 

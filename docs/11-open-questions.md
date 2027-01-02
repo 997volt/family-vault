@@ -168,3 +168,16 @@ Szczegóły: [16-snapshot-timeline.md](16-snapshot-timeline.md), decyzje: [ADR 0
 | Jak trafić do przeglądu? | `textChanged` (najnowsza para kopii zmieniona) wchodzi do `needsAttention` i panelu **Przegląd linków**. |
 | Prywatność? | `--hide-private` pomija prywatne kopie w osi czasu, porównaniach i liczeniu `textChanged`. |
 
+## 15. Odświeżanie źródeł i kolejka przeglądu (Faza 14 — rozstrzygnięte)
+
+Szczegóły: [17-source-refresh.md](17-source-refresh.md), decyzje: [ADR 0018](decisions/0018-source-refresh.md).
+
+| Pytanie | Decyzja wdrożona |
+|---|---|
+| Jak ustawić rytm przeglądu? | Źródło ma `reviewIntervalDays` (0–3650); 0 = domyślne 365 dni; dotyczy linku i najnowszej kopii. |
+| Kiedy kopia jest nieświeża? | Gdy najnowsza widoczna kopia ma `capturedAt` starszy niż `reviewCutoff`. |
+| Czy jedna kopia to problem? | Osobna flaga `singleSnapshot`/grupa **Tylko jedna kopia**, poza `needsAttention`. |
+| Co robi szybkie **Sprawdzone**? | Ustawia `linkCheckedAt` na dziś UTC; `unknown` → `alive`; `dead`/`changed` bez zmian. |
+| Jak filtrować panel? | Filtr wszystkich / wymagających uwagi / nieświeżych kopii / pojedynczych kopii / bez kopii. |
+| Prywatność? | Liczenie kopii i flag obejmuje tylko widoczne media przy `--hide-private`. |
+

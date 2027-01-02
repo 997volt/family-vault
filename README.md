@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–13 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, source snapshots for link rot, a network-free link/snapshot review, searchable snapshot text and a snapshot timeline with text-change review. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
+**Status: Phases 1–14 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, source snapshots for link rot, a network-free link/snapshot review, searchable snapshot text, a snapshot timeline with text-change review and a source refresh/review workflow. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -140,6 +140,14 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - flaga `textChanged` w przeglądzie linków i panelu **Przegląd linków**,
 - UI **Historia zmian** w inspektorze źródła; `--hide-private` pomija prywatne kopie,
 - brak nowych pól, migracji, żądań sieciowych i zmian w plikach kopii.
+
+### Faza 14 — odświeżanie źródeł i przegląd (zakończona)
+
+- per-źródłowy `reviewIntervalDays` (0–3650; 0 = domyślne 365 dni) i wyliczany `reviewCutoff`,
+- flagi `snapshotStale` i `singleSnapshot` w `link_review`/`linkReview`; `needsAttention` obejmuje nieświeżą kopię,
+- panel **Przegląd linków** z filtrami (wszystkie / wymagające uwagi / nieświeże kopie / tylko jedna kopia / bez kopii), grupami i szybkim **Sprawdzone**,
+- edycja interwału w źródle, podgląd w inspektorze i szybkie oznaczanie sprawdzenia (dzisiejsza data; `unknown` → `alive`),
+- `--hide-private` liczy tylko widoczne kopie; brak nowych zależności i sieci.
 
 ### Jeszcze nie ma
 
@@ -298,6 +306,7 @@ Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write` albo profilu `
 14. [Przegląd linków i kopii źródeł](docs/14-link-review.md)
 15. [Przeszukiwalne kopie źródeł](docs/15-searchable-snapshots.md)
 16. [Oś czasu kopii i przegląd zmian](docs/16-snapshot-timeline.md)
+17. [Odświeżanie źródeł i przegląd](docs/17-source-refresh.md)
 
 Decyzje architektoniczne:
 
@@ -318,6 +327,7 @@ Decyzje architektoniczne:
 - [ADR 0015 — lokalny przegląd linków i kopii źródeł](docs/decisions/0015-link-review.md)
 - [ADR 0016 — przeszukiwalne kopie źródeł](docs/decisions/0016-searchable-snapshots.md)
 - [ADR 0017 — oś czasu kopii i przegląd zmian](docs/decisions/0017-snapshot-timeline.md)
+- [ADR 0018 — odświeżanie źródeł i przegląd](docs/decisions/0018-source-refresh.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -325,7 +335,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–13: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend, przegląd linków, wyszukiwanie tekstu kopii, oś czasu kopii.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–14: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend, przegląd linków z interwałami źródeł, wyszukiwanie tekstu kopii, oś czasu kopii.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności
