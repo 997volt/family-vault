@@ -58,6 +58,20 @@
     agent: "agent",
     unknown: "nieznany",
   };
+  const LINK_STATUS_PL = {
+    unknown: "nieznany",
+    alive: "aktywny",
+    dead: "martwy",
+    changed: "zmieniony",
+  };
+  const CAPTURE_METHOD_PL = {
+    browser_pdf: "PDF z przeglądarki",
+    browser_screenshot: "zrzut ekranu",
+    text_copy: "zapis tekstu",
+    html_save: "zapis HTML",
+    manual_upload: "import ręczny",
+    other: "inny",
+  };
   const DATEQ_PL = {
     exact: "dokładna",
     approx: "około",
@@ -119,6 +133,13 @@
     sourceIds: "źródła",
     reviewAfter: "sprawdzić po",
     retryOf: "powtórzenie kwerendy",
+    role: "rola",
+    capturedAt: "data wykonania kopii",
+    capturedUrl: "adres w chwili kopiowania",
+    captureMethod: "metoda kopiowania",
+    captureNote: "notatka o kopii",
+    linkStatus: "status linku",
+    linkCheckedAt: "data sprawdzenia linku",
     id: "identyfikator",
     displayName: "nazwa wyświetlana",
     altNames: "inne nazwiska",
@@ -194,6 +215,7 @@
     ledgerPerson: "",
     ledgerProvider: "",
     ledgerOutcome: "",
+    snapshotSourceId: "",
     dirty: false,
   };
   let toastTimer = null;
@@ -246,6 +268,7 @@
     $("folderInput").addEventListener("change", openFolderFiles);
     $("mdInput").addEventListener("change", importMarkdownFile);
     $("mediaInput").addEventListener("change", importMediaFiles);
+    $("snapshotInput").addEventListener("change", importSnapshotFiles);
     $("btnDocBack").addEventListener("click", () => {
       state.selectedDossierId = null;
       render();
@@ -1802,23 +1825,174 @@
     };
   }
 
+  function isActiveMedia(media) {
+    const type = String(media.contentType || "").toLowerCase();
+    const file = String(media.file || "").toLowerCase();
+    return /html|xhtml|svg|xml|javascript/.test(type) || /\.(html?|xhtml|svg|xml|js)$/.test(file);
+  }
+
+  function mediaPreviewLink(media, label = "Podgląd") {
+    const url = mediaUrl(media);
+    if (!url) return '<span class="muted">brak pliku</span>';
+    if (isActiveMedia(media)) {
+      return `<a class="media-link" href="${esc(url)}" download="${esc(media.title || "kopia")}">Pobierz</a>`;
+    }
+    return `<a class="media-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+  }
+
   function renderMediaSection(dossierId) {
-    const mediaItems = (state.vault.index.media || []).filter((item) => item.dossierId === dossierId);
+    const mediaItems = (state.vault.index.media || [])
+      .filter((item) => item.dossierId === dossierId && item.role !== "source_snapshot")
+      .sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
     const rows = mediaItems.map((media) => {
       const url = mediaUrl(media);
       const preview = media.kind === "image" && url
         ? `<img class="media-thumb" src="${esc(url)}" alt="" loading="lazy" decoding="async">`
         : "";
-      const link = url
-        ? `<a class="media-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Podgląd</a>`
-        : '<span class="muted">brak pliku</span>';
-      return `<div class="media-row">${preview}<div class="media-info"><strong>${esc(media.title || media.file)}</strong><span class="muted">${esc(media.file)} · ${esc(media.contentType || media.kind)}</span><span class="media-actions">${link}<button type="button" class="small danger" data-action="delete-media" data-media-id="${esc(media.id)}">Usuń</button></span></div></div>`;
+      return `<div class="media-row">${preview}<div class="media-info"><strong>${esc(media.title || media.file)}</strong><span class="muted">${esc(media.file)} · ${esc(media.contentType || media.kind)}</span><span class="media-actions">${mediaPreviewLink(media)}<button type="button" class="small danger" data-action="delete-media" data-media-id="${esc(media.id)}">Usuń</button></span></div></div>`;
     }).join("");
     return `<section class="inspector-section">
       <h3>Media</h3>
       ${rows || '<span class="muted">Brak mediów.</span>'}
       <div class="inline-actions"><button type="button" class="small" data-action="add-media">Dodaj media</button></div>
     </section>`;
+  }
+
+  function renderSourceSnapshotsSection(sourceId) {
+    const source = state.vault.maps.sources.get(sourceId);
+    const snapshots = (state.vault.index.media || [])
+      .filter((item) => item.sourceId === sourceId && item.role === "source_snapshot")
+      .sort((a, b) => String(b.capturedAt || "").localeCompare(String(a.capturedAt || "")));
+    const rows = snapshots.map((media) => {
+      const url = mediaUrl(media);
+      const preview = media.kind === "image" && url
+        ? `<img class="media-thumb" src="${esc(url)}" alt="" loading="lazy" decoding="async">`
+        : "";
+      const capturedUrl = Core.safeUrl(media.capturedUrl);
+      const capturedHtml = capturedUrl
+        ? `<a href="${esc(capturedUrl)}" target="_blank" rel="noopener noreferrer">${esc(capturedUrl)}</a>`
+        : media.capturedUrl ? esc(media.capturedUrl) : "—";
+      const note = media.captureNote ? `<span class="muted">${esc(media.captureNote)}</span>` : "";
+      return `<div class="media-row">${preview}<div class="media-info">
+        <strong>${esc(media.title || media.file)}</strong>
+        <span class="muted">${esc(media.capturedAt || "brak daty")} · ${esc(CAPTURE_METHOD_PL[media.captureMethod] || media.captureMethod || "brak metody")} · ${esc(PRIVACY_PL[media.privacy] || media.privacy)}</span>
+        <span class="muted">Adres kopii: ${capturedHtml}</span>
+        ${note}
+        <span class="muted">${esc(media.file)} · ${esc(media.contentType || media.kind)} · ${esc(media.sizeBytes)} B</span>
+        <span class="media-actions">${mediaPreviewLink(media)}<button type="button" class="small danger" data-action="delete-media" data-media-id="${esc(media.id)}">Usuń kopię</button></span>
+      </div></div>`;
+    }).join("");
+    return `<section class="inspector-section">
+      <h3>Kopie źródła</h3>
+      ${rows || '<span class="muted">Brak kopii źródła.</span>'}
+      <p class="field-note">Kopia to załącznik do źródła. Aplikacja nie pobiera stron — plik dodajesz świadomie z przeglądarki lub zewnętrznego narzędzia.</p>
+      <div class="inline-actions"><button type="button" class="small" data-action="add-source-snapshot" data-source-id="${esc(sourceId)}">Dodaj kopię źródła</button></div>
+    </section>`;
+  }
+
+  function snapshotDefaultMethod(file) {
+    const type = String(file.type || "").toLowerCase();
+    const name = String(file.name || "").toLowerCase();
+    if (type === "application/pdf" || name.endsWith(".pdf")) return "browser_pdf";
+    if (type.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)) return "browser_screenshot";
+    if (type.includes("html") || name.endsWith(".html") || name.endsWith(".htm")) return "html_save";
+    if (type.startsWith("text/") || /\.(txt|md|text)$/i.test(name)) return "text_copy";
+    return "manual_upload";
+  }
+
+  function openSnapshotDialog(sourceId, files) {
+    const source = state.vault && state.vault.maps.sources.get(sourceId);
+    if (!source || !files.length) return;
+    const defaultMethod = snapshotDefaultMethod(files[0]);
+    const body = `
+      <div class="form-grid">
+        <div class="field full"><p><strong>${esc(source.title || "(bez tytułu)")}</strong> — ${files.length} ${plural(files.length, "plik", "pliki", "plików")}.</p>
+        <p class="field-note">Pliki zostaną zapisane jako kopie źródła (role: source_snapshot). Aplikacja nie pobiera stron z internetu.</p></div>
+        <div class="field"><label for="sn_captured_at">Data wykonania kopii (ISO)</label><input id="sn_captured_at" value="${esc(new Date().toISOString())}"></div>
+        <div class="field"><label for="sn_capture_method">Metoda kopiowania</label><select id="sn_capture_method">${selectOptions(Object.keys(CAPTURE_METHOD_PL), CAPTURE_METHOD_PL, defaultMethod)}</select></div>
+        <div class="field full"><label for="sn_captured_url">Adres z chwili kopiowania</label><input id="sn_captured_url" value="${esc(source.url || "")}"></div>
+        <div class="field"><label for="sn_privacy">Prywatność</label><select id="sn_privacy">${selectOptions(Object.keys(PRIVACY_PL), PRIVACY_PL, "private")}</select></div>
+        <div class="field full"><label for="sn_capture_note">Notatka o kopii</label><textarea id="sn_capture_note" rows="3" placeholder="np. widok po pełnym wczytaniu; bez logowania"></textarea></div>
+      </div>`;
+    openEditor(formShell("Dodaj kopię źródła", body, "Zapisz kopię"));
+    $("dialogSave").addEventListener("click", async () => {
+      const capturedAt = textValue("sn_captured_at");
+      if (!capturedAt || Number.isNaN(Date.parse(capturedAt))) {
+        showFieldError("Podaj poprawną datę kopii (ISO).", "sn_captured_at");
+        return;
+      }
+      if (!window.crypto || !window.crypto.subtle) {
+        showFieldError("Import kopii wymaga Web Crypto (SHA-256). Otwórz aplikację przez HTTPS albo localhost.", "sn_captured_at");
+        return;
+      }
+      const captureMethod = textValue("sn_capture_method") || "manual_upload";
+      const capturedUrl = textValue("sn_captured_url");
+      const captureNote = textValue("sn_capture_note");
+      const privacy = textValue("sn_privacy") || "private";
+      const failures = [];
+      let imported = 0;
+      for (const file of files) {
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const hash = await Core.sha256Hex(bytes);
+          const mediaId = uniqueId("m");
+          const fileName = safeMediaName(file.name);
+          const path = `media/${mediaId}/${fileName}`;
+          const now = new Date().toISOString();
+          const media = Core.normalizeMedia({
+            id: mediaId,
+            dossierId: "",
+            personId: "",
+            sourceId,
+            title: `${source.title || "kopia źródła"} — ${file.name || fileName}`,
+            file: path,
+            kind: inferMediaKind(file),
+            description: "",
+            privacy,
+            role: "source_snapshot",
+            capturedAt,
+            capturedUrl,
+            captureMethod,
+            captureNote,
+            contentType: file.type || "",
+            contentHash: hash,
+            sizeBytes: bytes.length,
+            createdAt: now,
+            updatedAt: now,
+          });
+          state.vault.index.media = state.vault.index.media || [];
+          state.vault.index.media.push(media);
+          state.vault.files.set(path, { text: "", bytes });
+          state.vault.hashes.set(path, hash);
+          imported += 1;
+        } catch (error) {
+          failures.push(`${file.name}: ${error.message}`);
+        }
+      }
+      if (imported) {
+        closeEditor();
+        afterEdit();
+        const persistenceHint = state.vault.handle
+          ? "Zapisz vault, aby utrwalić zmiany."
+          : "Wyeksportuj ZIP, aby utrwalić zmiany.";
+        toast(`Dodano ${imported} ${plural(imported, "kopię", "kopie", "kopii")} źródła. ${persistenceHint}`);
+      }
+      if (failures.length) {
+        showReportDialog(
+          "Nie udało się dodać części kopii",
+          `<ul class="error-list">${failures.map((failure) => `<li>${esc(failure)}</li>`).join("")}</ul>`
+        );
+      }
+    });
+  }
+
+  async function importSnapshotFiles(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    const sourceId = state.snapshotSourceId;
+    state.snapshotSourceId = "";
+    if (!files.length || !state.vault || !sourceId) return;
+    openSnapshotDialog(sourceId, files);
   }
 
   async function createNewVault() {
@@ -1891,6 +2065,12 @@
         break;
       case "add-media":
         $("mediaInput").click();
+        break;
+      case "add-source-snapshot":
+        if (dataset.sourceId || state.selectedSourceId) {
+          state.snapshotSourceId = dataset.sourceId || state.selectedSourceId;
+          $("snapshotInput").click();
+        }
         break;
       case "delete-media":
         if (dataset.mediaId) deleteMedia(dataset.mediaId);
@@ -2138,8 +2318,28 @@
     if (!state.vault) return;
     const source = state.vault.maps.sources.get(sourceId);
     if (!source) return;
-    if (!window.confirm(`Usunąć źródło „${source.title || "(bez tytułu)"}”?`)) return;
+    const snapshots = (state.vault.index.media || []).filter(
+      (item) => item.sourceId === sourceId && item.role === "source_snapshot"
+    );
+    const suffix = snapshots.length
+      ? ` Usunie to również ${snapshots.length} ${plural(snapshots.length, "kopię źródła", "kopie źródła", "kopii źródła")} (backupy zostaną zachowane w backups/media).`
+      : "";
+    if (!window.confirm(`Usunąć źródło „${source.title || "(bez tytułu)"}”?${suffix}`)) return;
     const index = state.vault.index;
+    const snapshotIds = new Set(snapshots.map((item) => item.id));
+    for (const media of snapshots) {
+      state.vault.files.delete(media.file);
+      state.vault.hashes.delete(media.file);
+      if (state.vault.baseFiles.has(media.file)) {
+        state.vault.deletedFiles.add(media.file);
+      }
+      const url = state.mediaUrls.get(media.file);
+      if (url) {
+        URL.revokeObjectURL(url);
+        state.mediaUrls.delete(media.file);
+      }
+    }
+    index.media = (index.media || []).filter((item) => !snapshotIds.has(item.id));
     index.sources = index.sources.filter((item) => item.id !== sourceId);
     for (const person of index.people) person.sources = (person.sources || []).filter((id) => id !== sourceId);
     for (const relationship of index.relationships) relationship.sources = (relationship.sources || []).filter((id) => id !== sourceId);
@@ -2610,6 +2810,8 @@
       citation: "",
       accessed: "",
       notes: "",
+      linkStatus: "unknown",
+      linkCheckedAt: "",
     };
     const body = `
       <div class="form-grid">
@@ -2618,6 +2820,8 @@
         <div class="field"><label for="se_publication">Publikacja</label><input id="se_publication" value="${esc(source.publication || "")}"></div>
         <div class="field"><label for="se_date">Data</label><input id="se_date" value="${esc(source.date || "")}"></div>
         <div class="field"><label for="se_accessed">Dostęp</label><input id="se_accessed" value="${esc(source.accessed || "")}"></div>
+        <div class="field"><label for="se_link_status">Status linku</label><select id="se_link_status">${selectOptions(Object.keys(LINK_STATUS_PL), LINK_STATUS_PL, source.linkStatus || "unknown")}</select></div>
+        <div class="field"><label for="se_link_checked">Sprawdzono link (RRRR-MM-DD)</label><input id="se_link_checked" value="${esc(source.linkCheckedAt || "")}"></div>
         <div class="field full"><label for="se_url">URL</label><input id="se_url" value="${esc(source.url || "")}"></div>
         <div class="field full"><label for="se_citation">Cytowanie</label><textarea id="se_citation" rows="3">${esc(source.citation || "")}</textarea></div>
         <div class="field full"><label for="se_notes">Notatki</label><textarea id="se_notes" rows="3">${esc(source.notes || "")}</textarea></div>
@@ -2636,6 +2840,8 @@
         citation: $("se_citation").value,
         accessed: textValue("se_accessed"),
         notes: $("se_notes").value,
+        linkStatus: textValue("se_link_status") || "unknown",
+        linkCheckedAt: textValue("se_link_checked"),
       };
       if (existing) {
         Object.assign(existing, updated);
@@ -3299,27 +3505,13 @@
   async function exportZip() {
     const report = Core.validateIndex(state.vault.index, fileTexts(), state.vault.hashes);
     if (!report.ok) throw new Error("Baza nie przechodzi walidacji: " + (report.errors[0] || "błąd"));
-    const deletions = [];
     for (const path of state.vault.deletedFiles) {
       if (!state.vault.baseFiles.has(path)) continue;
-      if (!path.startsWith("dossiers/") || !path.endsWith(".md")) {
+      const isDossier = /^dossiers\/[^/]+\.md$/.test(path);
+      const isMedia = /^media\/[^/]+\/[^/]+$/.test(path);
+      if (!isDossier && !isMedia) {
         throw new Error("Nieobsługiwana ścieżka usuwania: " + path);
       }
-      const fileName = path.slice("dossiers/".length);
-      if (!/^[^/]+\.md$/.test(fileName)) {
-        throw new Error("Niebezpieczna nazwa usuwania: " + fileName);
-      }
-      const current = await readOptionalBytes(dossiersDirectory, fileName);
-      if (current === null) throw new Error(`Brak pliku ${fileName} do usunięcia.`);
-      const baseHash = state.vault.baseHashes.get(path);
-      if (!baseHash) throw new Error("Brak sumy kontrolnej pliku do usunięcia.");
-      const actualHash = await Core.sha256Hex(current);
-      if (actualHash !== baseHash) {
-        throw new Error(`Konflikt: plik ${fileName} został zmieniony poza aplikacją.`);
-      }
-      const oldMetadata = currentIndex.dossiers.find((dossier) => dossier.file === path);
-      if (!oldMetadata) throw new Error("Brak metadanych usuwanego dokumentu: " + path);
-      deletions.push({ path, fileName, old: current, dossierId: oldMetadata.id });
     }
 
     const updatedAt = new Date().toISOString();
@@ -3813,6 +4005,10 @@
       "a search cannot retry itself": "kwerenda nie może wskazywać sama siebie jako poprzedniej",
       "does not match canonical query": "nie zgadza się z kanoniczną postacią zapytania",
       "dateFrom must not exceed dateTo": "rok początkowy nie może być późniejszy niż końcowy",
+      "expected ISO date or timestamp": "musi być datą lub znacznikiem czasu ISO",
+      "a source snapshot requires a source": "kopia źródła wymaga powiązanego źródła",
+      "a source snapshot requires capture date": "kopia źródła wymaga daty wykonania",
+      "a source snapshot requires capture method": "kopia źródła wymaga metody kopiowania",
     };
     if (Object.prototype.hasOwnProperty.call(exact, text)) return exact[text];
     let match;
@@ -4173,6 +4369,7 @@
     const events = linkedEvents.length
       ? linkedEvents.map((event) => `<div class="relation-row">${esc(event.title || EVENT_PL[event.type] || event.type)} <span class="muted">${esc(Core.formatEventDate(event.date))}</span></div>`).join("")
       : '<span class="muted">Brak.</span>';
+    const linkStatus = LINK_STATUS_PL[source.linkStatus] || source.linkStatus || "nieznany";
     return `
       <div class="eyebrow">Źródło</div>
       <h2 class="inspector-title">${esc(source.title || "(bez tytułu)")}</h2>
@@ -4186,9 +4383,11 @@
         <dt>Data</dt><dd>${source.date ? esc(source.date) : "—"}</dd>
         <dt>Dostęp</dt><dd>${source.accessed ? esc(source.accessed) : "—"}</dd>
         <dt>URL</dt><dd>${urlHtml}</dd>
+        <dt>Status linku</dt><dd>${esc(linkStatus)}${source.linkCheckedAt ? ` · sprawdzono ${esc(source.linkCheckedAt)}` : ""}</dd>
         <dt>Cytowanie</dt><dd>${source.citation ? esc(source.citation) : "—"}</dd>
       </dl>
       ${source.notes ? `<section class="inspector-section"><h3>Notatki</h3><p class="note">${esc(source.notes)}</p></section>` : ""}
+      ${renderSourceSnapshotsSection(sourceId)}
       <section class="inspector-section"><h3>Osoby</h3>${people}</section>
       <section class="inspector-section"><h3>Dokumenty</h3>${dossiers}</section>
       <section class="inspector-section"><h3>Wydarzenia</h3><div class="relation-list">${events}</div></section>`;
