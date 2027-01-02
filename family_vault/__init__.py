@@ -11,7 +11,8 @@ Phase 8 adds structured export, backup packages and retry-safe import foundation
 Phase 9 adds the private research search ledger, derived coverage and source deduplication fields.
 Phase 10 adds source snapshots linked through media, capture metadata and link status on sources.
 Phase 11 adds a derived, network-free link and snapshot review API.
+Phase 12 adds derived snapshot text extraction and searchable source snapshots.
 This package deliberately contains no user data.
 """
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
