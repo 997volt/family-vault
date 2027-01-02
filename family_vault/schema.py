@@ -282,7 +282,7 @@ def normalize_media(value: Any) -> dict[str, Any]:
     out["description"] = str(out.get("description") or "")
     out["privacy"] = out.get("privacy") or "private"
     out["role"] = out.get("role") or "attachment"
-    for field in ("capturedAt", "capturedUrl", "captureMethod", "captureNote"):
+    for field in ("capturedAt", "capturedUrl", "captureMethod", "captureNote", "extractedText"):
         out[field] = str(out.get(field) or "")
     out["contentType"] = str(out.get("contentType") or "")
     out["contentHash"] = str(out.get("contentHash") or "")

@@ -42,6 +42,7 @@ class SnapshotSchemaTests(unittest.TestCase):
         self.assertEqual(result["capturedUrl"], "")
         self.assertEqual(result["captureMethod"], "")
         self.assertEqual(result["captureNote"], "")
+        self.assertEqual(result["extractedText"], "")
 
     def test_source_defaults_include_link_status(self) -> None:
         result = normalize_source({"title": "Synthetic source"})

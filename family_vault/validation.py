@@ -465,7 +465,7 @@ def _check_media_record(
     _check_string(media.get("description"), f"{label}.description", errors)
     _check_enum(media.get("privacy"), PRIVACY, f"{label}.privacy", errors)
     _check_enum(media.get("role"), MEDIA_ROLES, f"{label}.role", errors)
-    for field in ("capturedUrl", "captureNote"):
+    for field in ("capturedUrl", "captureNote", "extractedText"):
         _check_string(media.get(field), f"{label}.{field}", errors)
     _check_string(media.get("capturedAt"), f"{label}.capturedAt", errors)
     _check_iso_timestamp(media.get("capturedAt"), f"{label}.capturedAt", errors)
