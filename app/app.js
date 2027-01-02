@@ -1873,20 +1873,29 @@
         ? `<a href="${esc(capturedUrl)}" target="_blank" rel="noopener noreferrer">${esc(capturedUrl)}</a>`
         : media.capturedUrl ? esc(media.capturedUrl) : "—";
       const note = media.captureNote ? `<span class="muted">${esc(media.captureNote)}</span>` : "";
+      const extracted = String(media.extractedText || "");
+      const textBlock = extracted
+        ? `<details class="snapshot-text"><summary>Tekst kopii (${extracted.length} znaków)</summary><p>${esc(extracted.slice(0, 2500))}${extracted.length > 2500 ? "…" : ""}</p></details>`
+        : '<span class="muted">Brak wyodrębnionego tekstu.</span>';
       return `<div class="media-row">${preview}<div class="media-info">
         <strong>${esc(media.title || media.file)}</strong>
         <span class="muted">${esc(media.capturedAt || "brak daty")} · ${esc(CAPTURE_METHOD_PL[media.captureMethod] || media.captureMethod || "brak metody")} · ${esc(PRIVACY_PL[media.privacy] || media.privacy)}</span>
         <span class="muted">Adres kopii: ${capturedHtml}</span>
         ${note}
         <span class="muted">${esc(media.file)} · ${esc(media.contentType || media.kind)} · ${esc(media.sizeBytes)} B</span>
+        ${textBlock}
         <span class="media-actions">${mediaPreviewLink(media)}<button type="button" class="small danger" data-action="delete-media" data-media-id="${esc(media.id)}">Usuń kopię</button></span>
       </div></div>`;
     }).join("");
+    const missingText = snapshots.some((media) => !String(media.extractedText || "").trim());
     return `<section class="inspector-section">
       <h3>Kopie źródła</h3>
       ${rows || '<span class="muted">Brak kopii źródła.</span>'}
       <p class="field-note">Kopia to załącznik do źródła. Aplikacja nie pobiera stron — plik dodajesz świadomie z przeglądarki lub zewnętrznego narzędzia.</p>
-      <div class="inline-actions"><button type="button" class="small" data-action="add-source-snapshot" data-source-id="${esc(sourceId)}">Dodaj kopię źródła</button></div>
+      <div class="inline-actions">
+        <button type="button" class="small" data-action="add-source-snapshot" data-source-id="${esc(sourceId)}">Dodaj kopię źródła</button>
+        ${missingText ? `<button type="button" class="small" data-action="extract-source-snapshot-text" data-source-id="${esc(sourceId)}">Wyodrębnij tekst kopii</button>` : ""}
+      </div>
     </section>`;
   }
 
@@ -1939,6 +1948,7 @@
           const fileName = safeMediaName(file.name);
           const path = `media/${mediaId}/${fileName}`;
           const now = new Date().toISOString();
+          const extractedText = await Core.extractSnapshotText(bytes, file.type || "", file.name || fileName);
           const media = Core.normalizeMedia({
             id: mediaId,
             dossierId: "",
@@ -1954,6 +1964,7 @@
             capturedUrl,
             captureMethod,
             captureNote,
+            extractedText,
             contentType: file.type || "",
             contentHash: hash,
             sizeBytes: bytes.length,
@@ -1984,6 +1995,47 @@
         );
       }
     });
+  }
+
+  async function extractSourceSnapshotText(sourceId) {
+    const snapshots = (state.vault.index.media || []).filter(
+      (item) => item.sourceId === sourceId && item.role === "source_snapshot"
+    );
+    if (!snapshots.length) return;
+    const failures = [];
+    let updated = 0;
+    for (const media of snapshots) {
+      const entry = state.vault.files.get(media.file);
+      if (!entry) {
+        failures.push(`${media.title || media.file}: brak pliku w pamięci`);
+        continue;
+      }
+      try {
+        const bytes = entry.bytes || new TextEncoder().encode(entry.text || "");
+        const text = await Core.extractSnapshotText(
+          bytes,
+          media.contentType || "",
+          media.file.split("/").pop() || media.file
+        );
+        if (text !== String(media.extractedText || "")) {
+          media.extractedText = text;
+          media.updatedAt = new Date().toISOString();
+          updated += 1;
+        }
+      } catch (error) {
+        failures.push(`${media.title || media.file}: ${error.message}`);
+      }
+    }
+    if (updated) {
+      afterEdit();
+      toast(`Wyodrębniono tekst z ${updated} ${plural(updated, "kopii", "kopii", "kopii")}.`);
+    }
+    if (failures.length) {
+      showReportDialog(
+        "Nie udało się wyodrębnić tekstu z części kopii",
+        `<ul class="error-list">${failures.map((failure) => `<li>${esc(failure)}</li>`).join("")}</ul>`
+      );
+    }
   }
 
   async function importSnapshotFiles(event) {
@@ -2070,6 +2122,11 @@
         if (dataset.sourceId || state.selectedSourceId) {
           state.snapshotSourceId = dataset.sourceId || state.selectedSourceId;
           $("snapshotInput").click();
+        }
+        break;
+      case "extract-source-snapshot-text":
+        if (dataset.sourceId || state.selectedSourceId) {
+          extractSourceSnapshotText(dataset.sourceId || state.selectedSourceId);
         }
         break;
       case "delete-media":
@@ -3914,6 +3971,16 @@
           </button>`).join("")}</div>
       </section>`);
     }
+    if (result.snapshots && result.snapshots.length) {
+      sections.push(`<section class="search-group">
+        <h3>Kopie źródeł <span class="muted">${result.snapshots.length}</span></h3>
+        <div class="search-list">${cap(result.snapshots).map((snapshot) => `
+          <button type="button" class="search-item" data-source-id="${esc(snapshot.sourceId)}">
+            <span class="search-item-title">${esc(snapshot.title || snapshot.sourceTitle || "Kopia źródła")}</span>
+            <span class="search-item-meta">${esc([snapshot.sourceTitle, snapshot.capturedAt, snapshot.snippet].filter(Boolean).join(" · "))}</span>
+          </button>`).join("")}</div>
+      </section>`);
+    }
     if (result.research.length) {
       sections.push(`<section class="search-group">
         <h3>Badania <span class="muted">${result.research.length}</span></h3>
@@ -3924,9 +3991,9 @@
           </button>`).join("")}</div>
       </section>`);
     }
-    const total = result.people.length + result.events.length + result.sources.length + result.dossiers.length + result.research.length;
+    const total = result.people.length + result.events.length + result.sources.length + result.dossiers.length + result.research.length + (result.snapshots ? result.snapshots.length : 0);
     if (!total) {
-      return `<div class="empty"><strong>Brak wyników</strong>Nie znaleziono dopasowań w osobach, wydarzeniach, źródłach ani treści dokumentów.</div>`;
+      return `<div class="empty"><strong>Brak wyników</strong>Nie znaleziono dopasowań w osobach, wydarzeniach, źródłach, kopiach ani treści dokumentów.</div>`;
     }
     if (truncated) {
       sections.push(`<div class="inline-actions"><button type="button" class="small" data-action="show-more-search">Pokaż więcej wyników (${state.searchLimit + 100} na grupę)</button></div>`);
@@ -3937,7 +4004,7 @@
   function renderSearchView() {
     return `<div class="panel search-panel">
       <div class="panel-head"><h2>Szukaj</h2><span class="muted">osoby · wydarzenia · źródła · dokumenty</span></div>
-      <div class="search-box"><input id="fullSearch" type="search" placeholder="Szukaj w całym vaultcie, w tym w treści dokumentów..." value="${esc(state.searchQuery)}" aria-label="Szukaj w vaultcie"></div>
+      <div class="search-box"><input id="fullSearch" type="search" placeholder="Szukaj w całym vaultcie, w tym w treści dokumentów i kopii źródeł..." value="${esc(state.searchQuery)}" aria-label="Szukaj w vaultcie"></div>
       <div id="searchResults" class="search-results" aria-live="polite">${renderSearchResults(state.searchQuery)}</div>
     </div>`;
   }
