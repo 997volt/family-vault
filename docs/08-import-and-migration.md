@@ -1,6 +1,6 @@
 # Import, eksport i migracja
 
-> **Stan Phase 8:** import i eksport Markdown/mediów/CSV/GEDCOM, eksport/import ZIP przez CLI/UI oraz wyszukiwanie pełnotekstowe są zaimplementowane.
+> **Stan Phase 10:** import i eksport Markdown/mediów/CSV/GEDCOM, eksport/import ZIP przez CLI/UI (w tym kopie źródeł), dziennik kwerend i wyszukiwanie pełnotekstowe są zaimplementowane.
 
 ## 1. Zasady
 

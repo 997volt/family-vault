@@ -1,6 +1,6 @@
 # Testy i kryteria akceptacji
 
-## Stan Phase 1–9
+## Stan Phase 1–10
 
 Testy używają wyłącznie danych syntetycznych:
 
@@ -11,8 +11,8 @@ node --test app/tests/core.test.js
 
 Zakres:
 
-- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt), import Markdown, media, badania, dziennik kwerend, CSV/GEDCOM, filtry prywatności, profile, eksport struktur i ZIP/indeks,
-- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie pełnotekstowe, media, badania, dziennik kwerend i pokrycie, parser i writer ZIP,
+- Python: schemat, walidacja, wariant B, rewizje, backupy, ścieżki, migracja, CLI i MCP (odczyt i zapis, tryb read-only, konflikty, kaskady, audyt), import Markdown, media, kopie źródeł, badania, dziennik kwerend, CSV/GEDCOM, filtry prywatności, profile, eksport struktur i ZIP/indeks,
+- JavaScript/Node: normalizacja, walidacja, drzewo, Markdown, wyszukiwanie pełnotekstowe, media i kopie źródeł, badania, dziennik kwerend i pokrycie, parser i writer ZIP,
 - testy assetów: CSP, brak sieci, brak `localStorage`/`IndexedDB`/`fetch`, zgodność ID DOM.
 
 Nie ma jeszcze testów w prawdziwej przeglądarce (w tym rzeczywistego File System Access API); wymagają testu manualnego. Zapis przez CLI/MCP, import i ZIP są testowane przez subprocess oraz testy jednostkowe.
@@ -184,6 +184,8 @@ Przed każdym commitem:
 - ZIP: round-trip oraz odmowa nadpisania niepustego katalogu.
 - Faza 9: deterministyczny `queryKey` (Python/JS), świeże duplikaty, `retryOf`, `allowDuplicate`, czyszczenie referencji, pokrycie osoba × serwis, deduplikacja źródeł, prywatność/eksport dziennika kwerend, edytor i filtry w zakładce **Badania**.
 - UI (test manualny): dodanie kwerendy, filtry osoby/serwisu/wyniku, pokrycie, edycja i usuwanie kwerendy, potwierdzenie duplikatu.
+- Faza 10: kopie źródeł jako media (`role: source_snapshot`), wymagane metadane, wiele kopii, domyślne uzupełnianie pól przy imporcie, import przez CLI/MCP, usuwanie źródła z backupem kopii, pomijanie prywatnych kopii w eksporcie `public`/`family`, brak aktywnego renderowania HTML.
+- UI (test manualny): dodanie kopii źródła z pliku, formularz metadanych, widok kopii w inspektorze źródła, status linku, usuwanie kopii.
 
 ## 9. Wydajność
 

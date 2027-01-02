@@ -116,16 +116,16 @@ Szczegóły: [12-research-ledger.md](12-research-ledger.md), decyzje: [ADR 0013]
 | Domyślny `reviewAfter`? | Brak (puste = bez terminu); format `YYYY-MM-DD`, konfigurowalny ręcznie. |
 | Czy dziennik trafia do eksportu publicznego? | Nie; wpisy są prywatne, pomijane w eksporcie `public`/`family`, ukrywane przez `--hide-private`. |
 
-## 11. Kopie źródeł internetowych (Faza 10 — plan)
+## 11. Kopie źródeł internetowych (Faza 10 — rozstrzygnięte)
 
-Szczegóły: [13-source-snapshots.md](13-source-snapshots.md).
+Szczegóły: [13-source-snapshots.md](13-source-snapshots.md), decyzje: [ADR 0014](decisions/0014-source-snapshots.md).
 
-| Pytanie | Propozycja domyślna |
+| Pytanie | Decyzja wdrożona |
 |---|---|
-| Osobna encja `snapshots` czy `media`? | `media` z rolą `source_snapshot`; wykorzystać istniejące źródła plików, hash, ZIP i backupy. |
-| Jaki format kopii jest domyślny? | PDF z tekstem lub tekst; screenshot opcjonalny; HTML raczej do pobrania niż aktywnego renderowania. |
-| Czy aplikacja pobiera strony sama? | Nie; pobranie jest świadome i zewnętrzne, aplikacja tylko importuje plik. |
-| Jak oznaczać martwy link? | Zachować oryginalny URL, dodać `linkStatus`/`linkCheckedAt` i wskazać kopię; archiwum zewnętrzne tylko jako uzupełnienie. |
-| Czy kopie trafiają do eksportu publicznego? | Domyślnie nie; `privacy: private` i ukrywanie przez `--hide-private`. |
-| Czy usunięcie źródła usuwa kopie? | Domyślnie nie bez potwierdzenia; kopie zostają w backupach i można je jawnie usunąć. |
+| Osobna encja `snapshots` czy `media`? | `media` z rolą `source_snapshot`; wykorzystuje istniejące pliki, hash, ZIP i backupy. |
+| Jaki format kopii jest domyślny? | PDF z tekstem lub tekst; screenshot opcjonalny; HTML/SVG/XML do pobrania, nie aktywnego renderowania. |
+| Czy aplikacja pobiera strony sama? | Nie; import jest świadomy i zewnętrzny, aplikacja tylko zapisuje plik. |
+| Jak oznaczać martwy link? | Zachować oryginalny URL, dodać `linkStatus`/`linkCheckedAt` i wskazać kopię; archiwum zewnętrzne w `captureNote`/notatkach. |
+| Czy kopie trafiają do eksportu publicznego? | Nie; media domyślnie `private`, pomijane w `public`/`family`, ukrywane przez `--hide-private`. |
+| Czy usunięcie źródła usuwa kopie? | Tak, ale najpierw trafiają do `backups/media`; zwykłe media tracą tylko `sourceId`. |
 

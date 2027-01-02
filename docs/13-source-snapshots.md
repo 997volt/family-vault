@@ -1,6 +1,6 @@
-# Kopie źródeł internetowych — plan Fazy 10
+# Kopie źródeł internetowych — Faza 10
 
-> **Status:** zaplanowane, jeszcze **niezaimplementowane**. Dokument opisuje kierunek i proponowany model danych; nie jest opisem istniejącego schematu ani API.
+> **Status:** zrealizowane w Fazie 10 (2027-01-01). Dokument opisuje wdrożony model danych i zachowanie; decyzje architektoniczne: [ADR 0014](decisions/0014-source-snapshots.md).
 
 ## 1. Cel
 
@@ -15,10 +15,10 @@ Kopia jest **załącznikiem do źródła**, a nie zamiennikiem źródła. Sam �
 
 ## 2. Zakres
 
-### W zakresie (MVP)
+### W zakresie (zrealizowane w MVP)
 
 - wykorzystanie istniejących `media` jako nośnika kopii (plik + `sourceId` + `contentHash` + `sizeBytes` + `contentType` + `privacy`),
-- opcjonalne metadane kopii: rola `source_snapshot`, `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`,
+- metadane kopii: rola `source_snapshot`, `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`,
 - wiele kopii tego samego źródła w czasie — bez nadpisywania starszych,
 - świadomy import plików (PDF, obraz, tekst) przez użytkownika lub agenta; **bez pobierania stron przez aplikację**,
 - obsługa wygaśnięcia linku: zachowanie oryginalnego URL-a, oznaczenie martwego linku i wskazanie kopii,
@@ -44,7 +44,7 @@ Kopia jest **załącznikiem do źródła**, a nie zamiennikiem źródła. Sam �
 
 Źródło może mieć wiele kopii. Każda kopia ma własną datę, plik, rozmiar i hash. **Nie nadpisujemy starej kopii** — nowy pobrany stan to nowy wpis mediów.
 
-Proponowane rozszerzenie wpisu `media` (pola opcjonalne, nieistniejące jeszcze w schemacie):
+Rozszerzenie wpisu `media` wdrożone w Fazie 10:
 
 ```json
 {
@@ -67,16 +67,16 @@ Proponowane rozszerzenie wpisu `media` (pola opcjonalne, nieistniejące jeszcze 
 }
 ```
 
-Proponowane znaczenie pól:
+Znaczenie pól:
 
-- `role` — `source_snapshot` dla kopii źródła; zwykłe załączniki zachowują dotychczasowe zachowanie,
-- `capturedAt` — data wykonania kopii (nie tylko `sources.accessed`),
-- `capturedUrl` — adres użyty w chwili pobrania, po przekierowaniach; oryginalny `sources.url` pozostaje w źródle,
-- `captureMethod` — np. `browser_pdf`, `browser_screenshot`, `text_copy`, `html_save`, `manual_upload`,
+- `role` — `source_snapshot` dla kopii źródła; zwykłe załączniki mają `attachment` i zachowują dotychczasowe zachowanie,
+- `capturedAt` — data wykonania kopii (ISO 8601); dla `source_snapshot` wymagana (przy imporcie uzupełniana bieżącym czasem),
+- `capturedUrl` — adres użyty w chwili pobrania, po przekierowaniach; oryginalny `sources.url` pozostaje w źródle; przy imporcie, gdy puste, uzupełniany adresem źródła,
+- `captureMethod` — `browser_pdf`, `browser_screenshot`, `text_copy`, `html_save`, `manual_upload`, `other`; dla `source_snapshot` wymagana (domyślnie `manual_upload`),
 - `captureNote` — stan strony (logowanie, widok mobilny, brakujące zasoby, ograniczenia),
 - `contentHash` — integralność pliku; nie stanowi potwierdzenia autentyczności strony.
 
-Dla źródła można też rozważyć opcjonalne pola `linkStatus` (`alive`/`dead`/`unknown`) i `linkCheckedAt`, żeby nie zapisywać statusu tylko w luźnej notatce.
+Źródło ma też pola `linkStatus` (`unknown`/`alive`/`dead`/`changed`) i `linkCheckedAt` (`YYYY-MM-DD`). Nie są wymagane, ale pozwalają odnotować wygaśnięcie lub zmianę linku bez zatrudniania notatki.
 
 ## 4. Co kopiować w zależności od źródła
 
@@ -99,14 +99,14 @@ Dla źródła można też rozważyć opcjonalne pola `linkStatus` (`alive`/`dead
 6. Gdy link wygaśnie lub strona się zmieni: zostaw oryginalny URL, odnotuj stan (np. `linkStatus: dead` i datę), wskaż kopię; archiwum zewnętrzne tylko jako dodatek.
 7. Ponowne pobranie wykonuj świadomie — najlepiej razem z ponowną kwerendą z Fazy 9 (`reviewAfter`).
 
-## 6. Integracja z Family Vault (docelowo)
+## 6. Integracja z Family Vault (zrealizowane)
 
-- **Schemat i walidacja:** rozszerzenie `media` o pola kopii; stare vaulty i zwykłe media działają bez zmian. Referencje do źródeł/dossier są już w modelu mediów.
-- **CLI/MCP:** ponowne użycie `import_media`/`delete_media` z nowymi polami metadanych; brak pobierania URL-i i brak przyjmowania ścieżek plików przez MCP (nadal treść base64). Agent może pobrać stronę swoim narzędziem, a następnie zaimportować plik.
-- **UI:** inspektor źródła pokazuje listę kopii (data, metoda, rozmiar, hasha, prywatność) i pozwala dodać plik. Nie renderować aktywnego HTML-a wewnątrz aplikacji; PDF/obraz jako podgląd, HTML jako plik do pobrania.
-- **Eksport i kopie:** media już są objęte ZIP-em i backupami; trzeba dopisać testy dla kopii źródeł i filtrowania prywatności.
-- **Prywatność:** kopie domyślnie `private`; wyłączone z eksportu publicznego i ukrywane przez `--hide-private` (do potwierdzenia w implementacji).
-- **Usuwanie:** do ustalenia, czy usunięcie źródła ma usuwać kopie; domyślnie nie kasować ich bez potwierdzenia i zostawiać kopię w backupach zgodnie z zasadami mediów.
+- **Schemat i walidacja:** `media` ma pola kopii; stare vaulty i zwykłe media walidują się po normalizacji (domyślny `role: attachment`). Referencje do źródeł/dossier są już w modelu mediów.
+- **CLI/MCP:** ponownie użyto `import_media`/`delete_media` z nowymi polami metadanych (`data`); brak pobierania URL-i i brak przyjmowania ścieżek plików przez MCP (nadal treść base64). Agent może pobrać stronę swoim narzędziem, a następnie zaimportować plik.
+- **UI:** inspektor źródła pokazuje listę kopii (data, metoda, rozmiar, hasha, prywatność) i pozwala dodać plik z metadanymi (data, metoda, adres, notatka, prywatność). Pliki HTML/SVG/XML są udostępniane do pobrania, nie renderowane aktywnie; PDF/obraz mają podgląd.
+- **Eksport i kopie:** media są objęte ZIP-em, backupami i filtrowaniem prywatności; testy obejmują import, wiele kopii, usuwanie źródła i prywatność.
+- **Prywatność:** kopie domyślnie `private`; eksport `public`/`family` pomija je przez filtr mediów, a `--hide-private` ukrywa i blokuje ich zapis.
+- **Usuwanie:** usunięcie źródła usuwa jego kopie z indeksu i plików, ale najpierw zapisuje je do `backups/media`; zwykłe media tracą tylko `sourceId`. Usunięcie pojedynczej kopii działa jak usunięcie media z backupem.
 
 ## 7. Prywatność, prawo i bezpieczeństwo
 
@@ -126,18 +126,15 @@ Dla źródła można też rozważyć opcjonalne pola `linkStatus` (`alive`/`dead
 - aplikacja nie wykonuje żadnych żądań sieciowych; testy używają wyłącznie danych syntetycznych,
 - UI/CLI/MCP obsługują kopie bez omijania profili uprawnień.
 
-## 9. Otwarte decyzje
+## 9. Decyzje z Fazy 10 i rzeczy odłożone
 
-- wykorzystanie `media` vs nowa encja `snapshots` (propozycja: `media` z rolą `source_snapshot`),
-- nazwy pól metadanych kopii i wartości `captureMethod`,
-- czy dodać `linkStatus`/`linkCheckedAt` do `sources`,
-- formaty w MVP i podgląd (PDF/obraz; HTML raczej tylko do pobrania),
-- gdzie zapisywać linki do archiwów zewnętrznych (notatki źródła vs osobne pole),
-- domyślna polityka kopiowania i retencji (bez automatycznego kasowania),
-- zachowanie przy usuwaniu źródła i mediów,
-- metadane zrzutów (viewport, logowanie, język),
-- ewentualny OCR i przeszukiwanie treści kopii w przyszłości,
-- współpraca z filtrami eksportu i `--hide-private`.
+- wykorzystano `media` (bez nowej encji) z `role`: `attachment` / `source_snapshot`,
+- pola kopii: `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`; dozwolone metody: `browser_pdf`, `browser_screenshot`, `text_copy`, `html_save`, `manual_upload`, `other`,
+- dodano `linkStatus` (`unknown`/`alive`/`dead`/`changed`) i `linkCheckedAt` do `sources`,
+- `capturedAt`, `captureMethod` i `sourceId` są wymagane dla `source_snapshot`; przy imporcie brakujące wartości są uzupełniane (bieżący czas, `manual_upload`, adres źródła),
+- linki do archiwów zewnętrznych i metadane zrzutów (viewport, logowanie, język) zapisuje się w `captureNote`/notatkach źródła — bez osobnych pól,
+- brak automatycznego kasowania kopii i brak OCR w MVP; kopie przy usuwaniu źródła trafiają do `backups/media`,
+- polityka kopiowania pozostaje świadoma (użytkownik/agent decyduje, co kopiować); filtrowanie eksportu i `--hide-private` obejmuje media.
 
 ## 10. Powiązane dokumenty
 

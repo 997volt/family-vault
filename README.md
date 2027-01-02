@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–9 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening and the research search ledger with source deduplication. Phase 10 — source snapshots for link rot — is planned, not implemented yet (see [plan](docs/13-source-snapshots.md)).**
+**Status: Phases 1–10 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, and source snapshots for link rot. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -108,12 +108,21 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - obsługa w CLI/MCP i w zakładce **Badania** (lista, filtry, pokrycie, edytor); dziennik jest prywatny i pomijany w eksporcie `public`/`family`,
 - nadal brak żądań sieciowych; wpisy są przechowywane wyłącznie w lokalnym vaultcie.
 
+### Faza 10 — kopie źródeł internetowych (zakończona)
+
+- `media` z rolą `source_snapshot` powiązane z `sources` przez `sourceId`, z `capturedAt`, `capturedUrl`, `captureMethod` i `captureNote`,
+- wiele kopii bez nadpisywania starszych; świadomy import przez UI, CLI i MCP (bez pobierania stron przez aplikację),
+- `linkStatus`/`linkCheckedAt` na źródłach, widok kopii i formularz metadanych w inspektorze źródła,
+- HTML/SVG/XML udostępniane do pobrania; PDF i obrazy z podglądem,
+- kopie objęte ZIP-em, backupami i filtrem prywatności; usunięcie źródła zachowuje kopie w `backups/media`,
+- pełna historia kopii w trybie ZIP nadal poza zakresem.
+
 ### Jeszcze nie ma
 
 - pełnej historii kopii w trybie ZIP (backupy nie są częścią ZIP-a),
 - szyfrowania w aplikacji (decyzja: na tym etapie brak),
 - dalszych testów wydajnościowych na naprawdę dużych vaultach i mediach,
-- kopii źródeł internetowych — zaplanowanych jako Faza 10 (jeszcze niezaimplementowanych), patrz [plan](docs/13-source-snapshots.md).
+- OCR i automatycznego porównywania treści kopii źródeł.
 
 ## Co jest w repozytorium
 
@@ -261,7 +270,7 @@ Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write` albo profilu `
 10. [Roadmap](docs/10-roadmap.md)
 11. [Otwarte pytania](docs/11-open-questions.md)
 12. [Dziennik kwerend badawczych](docs/12-research-ledger.md)
-13. [Kopie źródeł internetowych — plan](docs/13-source-snapshots.md)
+13. [Kopie źródeł internetowych](docs/13-source-snapshots.md)
 
 Decyzje architektoniczne:
 
@@ -278,6 +287,7 @@ Decyzje architektoniczne:
 - [ADR 0011 — filtry prywatności, profile agentów i import strukturalny](docs/decisions/0011-privacy-profiles-and-import.md)
 - [ADR 0012 — interoperacyjność, historia i jakość](docs/decisions/0012-interoperability-history-quality.md)
 - [ADR 0013 — dziennik kwerend badawczych](docs/decisions/0013-research-search-ledger.md)
+- [ADR 0014 — kopie źródeł internetowych jako media](docs/decisions/0014-source-snapshots.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -285,7 +295,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–9: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media, badania, dziennik kwerend.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–10: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

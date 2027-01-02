@@ -1,6 +1,6 @@
 # Dostęp agentów AI — MCP i CLI
 
-> **Stan Phase 8:** CLI i MCP obsługują odczyt, zapis, import, eksport CSV/GEDCOM, media, badania, profile i ukrywanie prywatnych rekordów. Domyślnie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest obsługiwany przez CLI/UI, bo MCP nie przyjmuje ścieżek plików.
+> **Stan Phase 10:** CLI i MCP obsługują odczyt, zapis, import, eksport CSV/GEDCOM, media i kopie źródeł, badania, dziennik kwerend, profile i ukrywanie prywatnych rekordów. Domyślnie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest obsługiwany przez CLI/UI, bo MCP nie przyjmuje ścieżek plików.
 
 ## 1. Zasady
 
@@ -115,7 +115,7 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `search_all` | Wyszukiwanie osób, wydarzeń, źródeł i dokumentów. |
 | `export_index` | Zwraca surowy indeks JSON (diagnostyka/eksport). |
 
-### 3.2. Zapis (zaimplementowany w Fazach 4–9, tylko z profilem zapisu)
+### 3.2. Zapis (zaimplementowany w Fazach 4–10, tylko z profilem zapisu)
 
 | Narzędzie | Opis |
 |---|---|
@@ -126,12 +126,12 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `create_dossier`, `update_dossier`, `delete_dossier` | CRUD dokumentu z plikiem Markdown; usunięcie dokumentu usuwa też jego media, zostawiając kopie w `backups/`. |
 | `import_markdown` | Import treści Markdown jako nowy dokument; tytuł z `data` lub pierwszego H1. |
 | `import_index` | Świadoma podmiana indeksu z walidacją; pliki dokumentów muszą istnieć. |
-| `import_media`, `delete_media` | Import mediów z base64 / usuwanie z kopią; pliki trafiają do `media/`. |
+| `import_media`, `delete_media` | Import mediów z base64 / usuwanie z kopią; pliki trafiają do `media/`. `data.role: "source_snapshot"` zapisuje kopię źródła z metadanymi (`sourceId`, `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`). |
 | `add_research`, `update_research`, `delete_research` | CRUD pytań badawczych i hipotez. |
 | `add_search`, `update_search`, `delete_search` | Dziennik kwerend; świeży duplikat wymaga `retryOf` lub `allowDuplicate`. |
 | `import_csv`, `import_gedcom` | Import osób/relacji/źródeł z CSV oraz podstawowych osób i relacji z GEDCOM; CSV raportuje błędne wiersze. |
 
-Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. `add_search` i `update_search` przyjmują też `allowDuplicate`. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane. CLI udostępnia odpowiedniki `add-search`, `update-search`, `delete-search` (z `--allow-duplicate`) oraz odczyt `list-searches`, `get-search`, `search-searches`, `search-coverage`, `find-search-duplicates`, `find-source-duplicates`.
+Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. `add_search` i `update_search` przyjmują też `allowDuplicate`. `import_media` przyjmuje metadane kopii źródła w `data` (rola `source_snapshot`); przy brakujących wartościach uzupełnia `capturedAt`, `captureMethod` i `capturedUrl`. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane. CLI udostępnia odpowiedniki `add-search`, `update-search`, `delete-search` (z `--allow-duplicate`) oraz odczyt `list-searches`, `get-search`, `search-searches`, `search-coverage`, `find-search-duplicates`, `find-source-duplicates`.
 
 ### 3.3. Profile uprawnień
 
@@ -141,7 +141,7 @@ Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision`
 | `editor` | tak | create/update osób, relacji, wydarzeń, źródeł, dokumentów, badań i kwerend; import Markdown/CSV/GEDCOM | bez usuwania, mediów, indeksu i ZIP |
 | `admin` | tak | wszystkie operacje | pełny zapis, w tym usuwanie, media, indeks i ZIP |
 
-`--hide-private` można łączyć z każdym profilem: ukrywa prywatne dokumenty, media i wpisy dziennika kwerend w odczytach i blokuje ich modyfikację. Nie jest to szyfrowanie ani zabezpieczenie przed użytkownikiem z dostępem do plików vaulta. W eksporcie ZIP `public`/`family` wpisy kwerend są pomijane.
+`--hide-private` można łączyć z każdym profilem: ukrywa prywatne dokumenty, media (w tym kopie źródeł) i wpisy dziennika kwerend w odczytach i blokuje ich modyfikację. Nie jest to szyfrowanie ani zabezpieczenie przed użytkownikiem z dostępem do plików vaulta. W eksporcie ZIP `public`/`family` wpisy kwerend i prywatne media są pomijane.
 
 Eksport/import ZIP nie jest narzędziem MCP, ponieważ wymagałby przyjmowania ścieżek plików; jest dostępny w CLI (`export-zip`, `import-zip`) i w UI. Import pojedynczego Markdown i indeksu jest dostępny w MCP jako operacje na treści/obiekcie JSON.
 

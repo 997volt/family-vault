@@ -12,7 +12,7 @@
 - **Faza 7 — prywatność, historia i import strukturalny:** zakończona. Filtry eksportu, profile, `--hide-private`, historia kopii, dostępność i CSV/GEDCOM.
 - **Faza 8 — interoperacyjność i jakość:** zakończona. Import/eksport CSV/GEDCOM w UI, podgląd historii i paczka kopii, indeks wyszukiwania, paginacja, dostępność.
 - **Faza 9 — dziennik kwerend badawczych:** zakończona. Szczegóły: [12-research-ledger.md](12-research-ledger.md), [ADR 0013](decisions/0013-research-search-ledger.md).
-- **Faza 10 — kopie źródeł internetowych:** zaplanowana, jeszcze niezaimplementowana. Szczegóły: [13-source-snapshots.md](13-source-snapshots.md).
+- **Faza 10 — kopie źródeł internetowych:** zakończona. Szczegóły: [13-source-snapshots.md](13-source-snapshots.md), [ADR 0014](decisions/0014-source-snapshots.md).
 - **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów i multimediów, szyfrowanie (odroczone).
 
 ## Faza 1 — fundament danych (zakończona)
@@ -176,26 +176,22 @@ Testy: `tests/test_search_schema.py`, `tests/test_searches.py`, `tests/test_sear
 
 Poza zakresem: automatyczne scrapowanie internetu, katalog serwisów i osobna encja `findings`.
 
-## Faza 10 — kopie źródeł internetowych (zaplanowana)
+## Faza 10 — kopie źródeł internetowych (zakończona)
 
-> **Status:** plan / następny krok; **jeszcze niezaimplementowany**. Szczegółowy plan i proponowany model danych: [13-source-snapshots.md](13-source-snapshots.md).
+> **Status:** zrealizowane. Plan i opis wdrożenia: [13-source-snapshots.md](13-source-snapshots.md); decyzje: [ADR 0014](decisions/0014-source-snapshots.md).
 
 Cel: zachować kopię źródła z chwili dostępu, żeby wygaśnięcie linku lub zmiana strony nie odbierała możliwości weryfikacji. Źródło pozostaje w `sources`; kopia jest osobnym plikiem powiązanym z nim w `media`, a nie zamiennikiem źródła.
 
-Zakres MVP:
+Zrealizowany zakres:
 
-- wykorzystanie `media` jako nośnika kopii (PDF/obraz/tekst) powiązanego przez `sourceId`,
-- opcjonalne metadane kopii: rola `source_snapshot`, `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`,
+- `media` z `role: source_snapshot` powiązane przez `sourceId` (PDF/obraz/tekst/HTML),
+- pola kopii: `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`; wymagane `sourceId`, `capturedAt`, `captureMethod`,
 - wiele kopii jednego źródła, bez nadpisywania starszych,
-- obsługa wygaśnięcia linku: zachowanie oryginalnego URL-a, oznaczenie `linkStatus`/`linkCheckedAt` i wskazanie kopii,
-- eksport, backupy i filtrowanie prywatności dla kopii,
-- UI/CLI/MCP bez pobierania stron i bez żądań sieciowych.
+- `linkStatus` (`unknown`/`alive`/`dead`/`changed`) i `linkCheckedAt` w źródłach,
+- świadomy import plików przez UI oraz istniejące `import_media` w CLI/MCP; bez pobierania stron przez aplikację,
+- widok kopii i formularz metadanych w inspektorze źródła; HTML/SVG/XML do pobrania, PDF/obraz do podglądu,
+- kopie objęte ZIP-em, kopiami zapasowymi i filtrem prywatności; usunięcie źródła usuwa kopie po backupie do `backups/media`.
 
-Kryteria wyjścia:
+Testy: `tests/test_snapshot_schema.py`, `tests/test_source_snapshots.py` oraz testy JS w `app/tests/core.test.js`.
 
-- stare vaulty i zwykłe media walidują się bez zmian,
-- istnieje możliwość dodania wielu kopii źródła z hashem, datą, metodą i prywatnością,
-- filtr prywatności i `--hide-private` obejmują kopie,
-- testy syntetyczne dla martwego linku, zmienionej strony i wielu kopii.
-
-Poza zakresem: automatyczne pobieranie stron, obchodzenie paywalli/loginów, gwarancja archiwizacji zewnętrznej i OCR.
+Poza zakresem: automatyczne pobieranie stron, headless browser, scrapowanie, obchodzenie paywalli, OCR i nowa top-level encja `snapshots`.

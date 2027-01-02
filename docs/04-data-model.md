@@ -128,7 +128,9 @@ Dwa warianty w jednej tablicy:
   "provider": "",
   "externalId": "",
   "canonicalUrl": "",
-  "sourceType": ""
+  "sourceType": "",
+  "linkStatus": "unknown",
+  "linkCheckedAt": ""
 }
 ```
 
@@ -136,6 +138,7 @@ Dwa warianty w jednej tablicy:
 - `url` nie jest pobierany automatycznie; UI może pokazać link tylko po kliknięciu użytkownika.
 - Źródła mogą być przypięte do osoby, relacji, wydarzenia i dokumentu.
 - Opcjonalne pola deduplikacji (Faza 9): `provider`, `externalId`, `canonicalUrl`, `sourceType`. Kolejność sprawdzania duplikatu: `provider + externalId`, kanoniczny URL (lub `url`), znormalizowany tytuł + autor + data.
+- Pola linku (Faza 10): `linkStatus` (`unknown`, `alive`, `dead`, `changed`) i `linkCheckedAt` (`YYYY-MM-DD`). Służą do odnotowania martwego lub zmienionego linku; nie są wymagane.
 - Opcjonalnie w przyszłości: lokalne pliki źródłowe (PDF, skany) w `media/` i pole `file`.
 
 ### 2.5. Dokument (`Dossier` — metadane)
@@ -178,6 +181,11 @@ Dwa warianty w jednej tablicy:
   "kind": "image",
   "description": "",
   "privacy": "private",
+  "role": "attachment",
+  "capturedAt": "",
+  "capturedUrl": "",
+  "captureMethod": "",
+  "captureNote": "",
   "contentType": "image/png",
   "contentHash": "sha256:...",
   "sizeBytes": 0,
@@ -190,6 +198,10 @@ Dwa warianty w jednej tablicy:
 - `file` ma postać `media/<id>/<filename>`; plik jest objęty walidacją, hashem, rozmiarem i backupem.
 - `kind`: `image`, `pdf`, `audio`, `video`, `other`; `privacy` jak przy dokumentach.
 - `dossierId`, `personId`, `sourceId` są opcjonalnymi referencjami.
+- `role`: `attachment` (domyślnie) lub `source_snapshot` (kopia źródła). Kopia źródła wymaga `sourceId`, `capturedAt` i `captureMethod`.
+- `capturedAt` to ISO 8601; `captureMethod`: `browser_pdf`, `browser_screenshot`, `text_copy`, `html_save`, `manual_upload`, `other`. `capturedUrl` i `captureNote` są opcjonalne.
+- `captureNote` może przechowywać link do archiwum zewnętrznego lub informacje o stanie strony (logowanie, viewport, język). Aplikacja nie pobiera stron sama.
+- Usunięcie źródła usuwa jego kopie z indeksu i plików po zapisaniu ich do `backups/media`; zwykłe media tracą tylko `sourceId`.
 
 ### 2.7. Pytania i hipotezy
 

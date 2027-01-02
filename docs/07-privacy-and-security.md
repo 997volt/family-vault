@@ -1,6 +1,6 @@
 # Prywatność i bezpieczeństwo
 
-> **Stan Phase 8:** UI i CLI/MCP obsługują edycję, import/eksport, media, badania, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
+> **Stan Phase 10:** UI i CLI/MCP obsługują edycję, import/eksport, media i kopie źródeł, badania, dziennik kwerend, historię zmian, eksport z filtrem prywatności i profile agentów. Domyślny agent jest read-only; `editor`/`admin` oraz `--hide-private` zawężają dostęp. Media są lokalne, walidowane i objęte kopiami; audyt jest opcjonalny.
 
 ## 1. Model prywatności
 
@@ -150,7 +150,8 @@ Te elementy nie są częścią pierwszej implementacji i wymagają osobnych decy
 - `--redact notes,urls,citations,descriptions` czyści wybrane pola indeksu. Dla wpisów kwerend `notes` czyści `notes`, `resultSummary`, `coverageNote` i `blockedReason`. Treść plików Markdown nie jest częściowo redagowana.
 - UI **Eksport ZIP** robi to samo w pamięci i pokazuje raport pominięć (w tym pominięte kwerendy).
 - Profile agentów (`reader`, `editor`, `admin`) ograniczają operacje zapisu; `editor` nie ma dostępu do mediów, usuwania, indeksu ani ZIP, ale może tworzyć/aktualizować kwerendy.
-- `--hide-private` ukrywa prywatne dokumenty, media i wpisy dziennika kwerend oraz blokuje ich zapis. To filtr aplikacji, nie szyfrowanie; użytkownik z dostępem do plików nadal widzi dane na dysku.
+- `--hide-private` ukrywa prywatne dokumenty, media (w tym kopie źródeł) i wpisy dziennika kwerend oraz blokuje ich zapis. To filtr aplikacji, nie szyfrowanie; użytkownik z dostępem do plików nadal widzi dane na dysku.
+- Kopie źródeł są media domyślnie `private`; ZIP `public`/`family` je pomija. UI nie renderuje aktywnego HTML/SVG/XML — takie pliki są do pobrania. Aplikacja nie pobiera stron i nie omija logowania, paywalli ani captcha.
 - Historia kopii jest sesyjna w UI (do 25 stanów), a trwałe kopie leżą w `backups/`; przywracanie z UI zapisuje się dopiero przez **Zapisz**.
 
 
