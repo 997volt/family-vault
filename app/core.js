@@ -33,6 +33,7 @@
   const CAPTURE_METHODS = new Set(["browser_pdf", "browser_screenshot", "text_copy", "html_save", "manual_upload", "other"]);
   const LINK_STATUSES = new Set(["unknown", "alive", "dead", "changed"]);
   const LINK_REVIEW_MAX_AGE_DAYS = 365;
+  const SNAPSHOT_TEXT_MAX_CHARS = 200000;
   const PRIVACY = new Set(["private", "family", "public"]);
   const ID_PATTERNS = {
     person: /^p_[A-Za-z0-9][A-Za-z0-9_-]*$/,
@@ -254,7 +255,7 @@
     out.kind = out.kind || "other";
     out.privacy = out.privacy || "private";
     out.role = out.role || "attachment";
-    for (const field of ["capturedAt", "capturedUrl", "captureMethod", "captureNote"]) {
+    for (const field of ["capturedAt", "capturedUrl", "captureMethod", "captureNote", "extractedText"]) {
       out[field] = String(out[field] == null ? "" : out[field]);
     }
     out.sizeBytes = out.sizeBytes == null ? 0 : out.sizeBytes;
@@ -979,7 +980,7 @@
       if (!MEDIA_KINDS.has(item.kind)) errors.push(`${label}.kind: expected one of ${[...MEDIA_KINDS].join(", ")}`);
       if (!PRIVACY.has(item.privacy)) errors.push(`${label}.privacy: expected one of ${[...PRIVACY].join(", ")}`);
       if (!MEDIA_ROLES.has(item.role)) errors.push(`${label}.role: expected one of ${[...MEDIA_ROLES].join(", ")}`);
-      for (const field of ["capturedUrl", "captureNote"]) {
+      for (const field of ["capturedUrl", "captureNote", "extractedText"]) {
         if (typeof item[field] !== "string") errors.push(`${label}.${field}: expected a string`);
       }
       if (typeof item.capturedAt !== "string") {
@@ -1281,6 +1282,72 @@
     return result;
   }
 
+  function buildSnapshotSearchIndex(index) {
+    const lower = (value) => foldSearchText(value);
+    const sourceTitles = new Map(
+      (index.sources || []).map((source) => [String(source.id || ""), String(source.title || "")])
+    );
+    return (index.media || [])
+      .filter((media) => isObject(media) && media.role === "source_snapshot")
+      .map((media) => {
+        const sourceTitle = sourceTitles.get(String(media.sourceId || "")) || "";
+        const extractedText = String(media.extractedText || "");
+        return {
+          item: media,
+          sourceTitle,
+          extractedText,
+          haystack: lower([
+            media.title,
+            sourceTitle,
+            media.captureNote,
+            extractedText,
+            media.contentType,
+            media.file,
+          ].join(" ")),
+        };
+      });
+  }
+
+  function snapshotResult(entry, tokens) {
+    const media = entry.item;
+    const text = entry.extractedText;
+    let snippet = "";
+    if (tokens.length) {
+      const lowered = foldSearchText(text);
+      const positions = tokens
+        .map((token) => lowered.indexOf(token))
+        .filter((position) => position >= 0);
+      const position = positions.length ? Math.min(...positions) : 0;
+      const start = Math.max(0, position - 80);
+      const end = Math.min(text.length, position + 160);
+      snippet = text.slice(start, end).replace(/\s+/g, " ").trim();
+    }
+    return {
+      id: media.id || "",
+      sourceId: media.sourceId || "",
+      sourceTitle: entry.sourceTitle,
+      dossierId: media.dossierId || "",
+      title: media.title || "",
+      kind: media.kind || "",
+      contentType: media.contentType || "",
+      capturedAt: media.capturedAt || "",
+      textLength: text.length,
+      snippet,
+    };
+  }
+
+  function searchSnapshots(index, query, sourceId = null, dossierId = null) {
+    const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
+    return buildSnapshotSearchIndex(index)
+      .filter((entry) => {
+        const media = entry.item;
+        if (sourceId !== null && media.sourceId !== sourceId) return false;
+        if (dossierId !== null && media.dossierId !== dossierId) return false;
+        return !tokens.length || tokens.every((token) => entry.haystack.includes(token));
+      })
+      .map((entry) => snapshotResult(entry, tokens));
+  }
+
   function buildSearchIndex(index, files) {
     const lower = (value) => foldSearchText(value);
     const people = sortPeople(index.people).map((person) => {
@@ -1330,7 +1397,7 @@
       item,
       haystack: lower([item.question, item.hypothesis, item.notes].join(" ")),
     }));
-    return { people, events, sources, dossiers, research };
+    return { people, events, sources, dossiers, research, snapshots: buildSnapshotSearchIndex(index) };
   }
 
   function searchAll(index, files, query, prepared) {
@@ -1356,7 +1423,8 @@
       dossiers.push({ ...entry.item, snippet: content.slice(start, end).replace(/\s+/g, " ").trim() });
     }
     const research = cache.research.filter(matches).map((entry) => entry.item);
-    return { query, people, events, sources, dossiers, research };
+    const snapshots = cache.snapshots.filter(matches).map((entry) => snapshotResult(entry, tokens));
+    return { query, people, events, sources, dossiers, research, snapshots };
   }
 
   function todayIso() {
@@ -2342,6 +2410,231 @@
     return lines.join("\n") + "\n";
   }
 
+  function decodeSnapshotBytes(bytes) {
+    if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+    }
+    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+    }
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (error) {
+      try {
+        return new TextDecoder("windows-1252").decode(bytes);
+      } catch (fallbackError) {
+        return Array.from(bytes, (value) => String.fromCharCode(value)).join("");
+      }
+    }
+  }
+
+  function decodeSnapshotTextBytes(bytes) {
+    return decodeSnapshotBytes(bytes);
+  }
+
+  function decodeHtmlEntities(text) {
+    const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+    return String(text).replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (match, entity) => {
+      const lower = entity.toLowerCase();
+      if (lower.startsWith("#x")) {
+        const value = parseInt(lower.slice(2), 16);
+        return Number.isFinite(value) ? String.fromCodePoint(value) : match;
+      }
+      if (lower.startsWith("#")) {
+        const value = parseInt(lower.slice(1), 10);
+        return Number.isFinite(value) ? String.fromCodePoint(value) : match;
+      }
+      return Object.prototype.hasOwnProperty.call(named, lower) ? named[lower] : match;
+    });
+  }
+
+  function htmlToText(bytes) {
+    const html = decodeSnapshotTextBytes(bytes);
+    const withoutBlocks = html
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<(script|style|noscript|template|svg|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+    return decodeHtmlEntities(withoutBlocks.replace(/<[^>]*>/g, " "));
+  }
+
+  function normalizeSnapshotText(text) {
+    const cleaned = String(text || "").replace(/\u0000/g, " ").replace(/\s+/g, " ").trim();
+    return cleaned.slice(0, SNAPSHOT_TEXT_MAX_CHARS);
+  }
+
+  function decodePdfData(bytes) {
+    if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+    }
+    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+    }
+    try {
+      return new TextDecoder("windows-1252").decode(bytes);
+    } catch (error) {
+      return Array.from(bytes, (value) => String.fromCharCode(value)).join("");
+    }
+  }
+
+  function parsePdfLiteral(text, start) {
+    const bytes = [];
+    let depth = 0;
+    let position = start;
+    while (position < text.length) {
+      const char = text[position];
+      if (char === "\\") {
+        position += 1;
+        if (position >= text.length) break;
+        const escaped = text[position];
+        if (escaped === "n" || escaped === "r" || escaped === "t" || escaped === "b" || escaped === "f") {
+          bytes.push({ n: 10, r: 13, t: 9, b: 8, f: 12 }[escaped]);
+          position += 1;
+        } else if (escaped === "(" || escaped === ")" || escaped === "\\") {
+          bytes.push(escaped.charCodeAt(0));
+          position += 1;
+        } else if (escaped === "\r") {
+          position += 1;
+          if (position < text.length && text[position] === "\n") position += 1;
+        } else if (escaped === "\n") {
+          position += 1;
+        } else if (escaped >= "0" && escaped <= "7") {
+          let digits = escaped;
+          position += 1;
+          for (let count = 0; count < 2; count += 1) {
+            if (position < text.length && text[position] >= "0" && text[position] <= "7") {
+              digits += text[position];
+              position += 1;
+            } else {
+              break;
+            }
+          }
+          bytes.push(parseInt(digits, 8) & 0xff);
+        } else {
+          bytes.push(escaped.charCodeAt(0) & 0xff);
+          position += 1;
+        }
+        continue;
+      }
+      if (char === "(") {
+        depth += 1;
+        bytes.push(char.charCodeAt(0));
+        position += 1;
+        continue;
+      }
+      if (char === ")") {
+        if (depth === 0) {
+          return { text: decodePdfData(Uint8Array.from(bytes)), index: position + 1 };
+        }
+        depth -= 1;
+        bytes.push(char.charCodeAt(0));
+        position += 1;
+        continue;
+      }
+      bytes.push(char.charCodeAt(0) & 0xff);
+      position += 1;
+    }
+    return { text: decodePdfData(Uint8Array.from(bytes)), index: position };
+  }
+
+  function decodePdfHex(value) {
+    let cleaned = String(value).replace(/\s+/g, "");
+    if (!cleaned) return "";
+    if (cleaned.length % 2) cleaned += "0";
+    const bytes = [];
+    for (let index = 0; index < cleaned.length; index += 2) {
+      const valueByte = parseInt(cleaned.slice(index, index + 2), 16);
+      if (Number.isNaN(valueByte)) return null;
+      bytes.push(valueByte);
+    }
+    return decodePdfData(Uint8Array.from(bytes));
+  }
+
+  function pdfContentText(content) {
+    const chunks = [];
+    const blockPattern = /BT([\s\S]*?)ET/g;
+    let block;
+    while ((block = blockPattern.exec(content))) {
+      const segment = block[1];
+      let position = 0;
+      while (position < segment.length) {
+        const char = segment[position];
+        if (char === "(") {
+          const parsed = parsePdfLiteral(segment, position + 1);
+          if (parsed.text) chunks.push(parsed.text);
+          position = parsed.index;
+          continue;
+        }
+        if (char === "<" && position + 1 < segment.length && segment[position + 1] !== "<") {
+          const end = segment.indexOf(">", position + 1);
+          if (end < 0) break;
+          const decoded = decodePdfHex(segment.slice(position + 1, end));
+          if (decoded !== null && decoded) chunks.push(decoded);
+          position = end + 1;
+          continue;
+        }
+        position += 1;
+      }
+    }
+    return chunks.join(" ");
+  }
+
+  async function inflatePdfStream(bytes) {
+    if (typeof DecompressionStream === "undefined") return null;
+    const candidates = [bytes];
+    let end = bytes.length;
+    while (end > 0 && (bytes[end - 1] === 10 || bytes[end - 1] === 13)) end -= 1;
+    if (end !== bytes.length) candidates.push(bytes.subarray(0, end));
+    for (const candidate of candidates) {
+      try {
+        const stream = new Blob([candidate]).stream().pipeThrough(new DecompressionStream("deflate"));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+      } catch (error) {
+        // try the next candidate
+      }
+    }
+    return null;
+  }
+
+  async function pdfToText(bytes) {
+    let latin = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      latin += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    const chunks = [];
+    const streamPattern = /stream\r?\n/g;
+    let match;
+    while ((match = streamPattern.exec(latin))) {
+      const start = streamPattern.lastIndex;
+      const end = latin.indexOf("endstream", start);
+      if (end < 0) break;
+      const rawText = latin.slice(start, end);
+      const raw = Uint8Array.from(rawText, (char) => char.charCodeAt(0) & 0xff);
+      const inflated = await inflatePdfStream(raw);
+      const content = inflated || raw;
+      const text = pdfContentText(decodePdfData(content));
+      if (text) chunks.push(text);
+      streamPattern.lastIndex = end + "endstream".length;
+    }
+    return chunks.join(" ");
+  }
+
+  async function extractSnapshotText(bytes, contentType = "", filename = "") {
+    const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+    if (!payload.length) return "";
+    const kind = String(contentType || "").toLowerCase();
+    const name = String(filename || "").toLowerCase();
+    let text = "";
+    if (kind.startsWith("application/pdf") || name.endsWith(".pdf")) {
+      text = await pdfToText(payload);
+    } else if (kind.includes("html") || /\.(html?|xhtml)$/.test(name)) {
+      text = htmlToText(payload);
+    } else if (kind.startsWith("text/") || /\.(txt|md|csv|json|xml|ya?ml|log)$/.test(name)) {
+      text = decodeSnapshotTextBytes(payload);
+    } else {
+      return "";
+    }
+    return normalizeSnapshotText(text);
+  }
+
   const api = {
     SCHEMA,
     CONFIDENCE,
@@ -2387,6 +2680,10 @@
     findFreshSearchDuplicates,
     searchCoverage,
     linkReview,
+    buildSnapshotSearchIndex,
+    searchSnapshots,
+    extractSnapshotText,
+    SNAPSHOT_TEXT_MAX_CHARS,
     findSourceDuplicates,
     safeUrl,
     renderMarkdown,

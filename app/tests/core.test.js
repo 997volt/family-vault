@@ -367,6 +367,7 @@ test("validates media metadata and media files", async () => {
     capturedUrl: "",
     captureMethod: "",
     captureNote: "",
+    extractedText: "",
     contentType: "application/octet-stream",
     contentHash: hash,
     sizeBytes: payload.length,
@@ -834,4 +835,65 @@ test("derives network-free link review and snapshot coverage", async () => {
   assert.equal(unchecked.counts.unchecked, 1);
   assert.throws(() => core.linkReview(fixture.index, "2027-1-2"), /YYYY-MM-DD/);
   assert.equal(core.LINK_REVIEW_MAX_AGE_DAYS, 365);
+});
+
+
+test("extracts searchable text from synthetic HTML and PDF snapshots", async () => {
+  const html = new TextEncoder().encode(
+    "<html><body><h1>Unique Synthetic Snapshot</h1><script>alert('x')</script><p>Visible text.</p></body></html>"
+  );
+  const htmlText = await core.extractSnapshotText(html, "text/html", "snapshot.html");
+  assert.match(htmlText, /Unique Synthetic Snapshot/);
+  assert.match(htmlText, /Visible text/);
+  assert.doesNotMatch(htmlText, /alert/);
+
+  const plain = await core.extractSnapshotText(
+    new TextEncoder().encode("  Plain\n\tsnapshot text  "),
+    "text/plain",
+    "snapshot.txt"
+  );
+  assert.equal(plain, "Plain snapshot text");
+
+  const content = Buffer.from("BT /F1 12 Tf 72 720 Td (Compressed Synthetic PDF) Tj ET", "latin1");
+  const stream = zlib.deflateSync(content);
+  const pdf = Buffer.concat([
+    Buffer.from("%PDF-1.4\n1 0 obj\n<< /Length " + stream.length + " /Filter /FlateDecode >>\nstream\n", "latin1"),
+    stream,
+    Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+  ]);
+  const pdfText = await core.extractSnapshotText(new Uint8Array(pdf), "application/pdf", "snapshot.pdf");
+  assert.match(pdfText, /Compressed Synthetic PDF/);
+  const unknown = await core.extractSnapshotText(new TextEncoder().encode("binary"), "application/octet-stream", "a.bin");
+  assert.equal(unknown, "");
+});
+
+test("searches extracted snapshot text with source and dossier filters", async () => {
+  const fixture = await makeFixture();
+  const snapshot = core.normalizeMedia({
+    id: "m_searchable",
+    sourceId: "s_one",
+    dossierId: "d_example",
+    title: "Searchable snapshot",
+    file: "media/m_searchable/snapshot.html",
+    kind: "other",
+    role: "source_snapshot",
+    capturedAt: "2027-01-01T10:00:00+00:00",
+    captureMethod: "html_save",
+    extractedText: "Unique searchable synthetic snapshot phrase",
+    contentType: "text/html",
+    contentHash: "sha256:" + "a".repeat(64),
+    sizeBytes: 1,
+  });
+  assert.equal(core.normalizeMedia({ title: "Attachment", file: "media/m_x/a.txt" }).extractedText, "");
+  fixture.index.media = [snapshot];
+  const scoped = core.searchSnapshots(fixture.index, "searchable phrase", "s_one", "d_example");
+  assert.equal(scoped.length, 1);
+  assert.equal(scoped[0].id, "m_searchable");
+  assert.match(scoped[0].snippet, /searchable synthetic/);
+  assert.equal(core.searchSnapshots(fixture.index, "searchable", "s_other").length, 0);
+  assert.equal(core.searchSnapshots(fixture.index, "", "s_one")[0].snippet, "");
+  const all = core.searchAll(fixture.index, fixture.files, "unique searchable");
+  assert.equal(all.snapshots.length, 1);
+  assert.equal(all.snapshots[0].id, "m_searchable");
+  assert.equal(core.buildSearchIndex(fixture.index, fixture.files).snapshots.length, 1);
 });
