@@ -13,6 +13,7 @@
 - **Faza 8 — interoperacyjność i jakość:** zakończona. Import/eksport CSV/GEDCOM w UI, podgląd historii i paczka kopii, indeks wyszukiwania, paginacja, dostępność.
 - **Faza 9 — dziennik kwerend badawczych:** zakończona. Szczegóły: [12-research-ledger.md](12-research-ledger.md), [ADR 0013](decisions/0013-research-search-ledger.md).
 - **Faza 10 — kopie źródeł internetowych:** zakończona. Szczegóły: [13-source-snapshots.md](13-source-snapshots.md), [ADR 0014](decisions/0014-source-snapshots.md).
+- **Faza 11 — lokalny przegląd linków i kopii:** zakończona. Szczegóły: [14-link-review.md](14-link-review.md), [ADR 0015](decisions/0015-link-review.md).
 - **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów i multimediów, szyfrowanie (odroczone).
 
 ## Faza 1 — fundament danych (zakończona)
@@ -195,3 +196,19 @@ Zrealizowany zakres:
 Testy: `tests/test_snapshot_schema.py`, `tests/test_source_snapshots.py` oraz testy JS w `app/tests/core.test.js`.
 
 Poza zakresem: automatyczne pobieranie stron, headless browser, scrapowanie, obchodzenie paywalli, OCR i nowa top-level encja `snapshots`.
+
+## Faza 11 — lokalny przegląd linków i kopii (zakończona)
+
+> **Status:** zrealizowane. Opis: [14-link-review.md](14-link-review.md); decyzje: [ADR 0015](decisions/0015-link-review.md).
+
+Cel: dać użytkownikowi i agentowi sieciowo niezależny obraz linków wymagających uwagi i źródeł bez kopii, bez udawania automatycznego monitoringu stron.
+
+Zrealizowany zakres:
+
+- wyliczany przegląd źródeł z `url`/`canonicalUrl`: `unchecked`, `stale` (365 dni), `deadOrChanged`, `missingSnapshot`, `needsAttention`,
+- `Vault.link_review(today=None)`, CLI `link-review --today`, MCP `get_link_review`, JS `Core.linkReview(index, today)`,
+- panel **Przegląd linków** w zakładce **Źródła** z podsumowaniem i listami; kliknięcie otwiera inspektor źródła,
+- brak nowych pól i migracji; `--hide-private` wpływa na widoczność liczenia kopii,
+- brak żądań sieciowych i brak `localStorage`/`IndexedDB`.
+
+Testy: `tests/test_link_review.py` oraz testy JS w `app/tests/core.test.js`.

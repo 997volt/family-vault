@@ -129,3 +129,16 @@ Szczegóły: [13-source-snapshots.md](13-source-snapshots.md), decyzje: [ADR 001
 | Czy kopie trafiają do eksportu publicznego? | Nie; media domyślnie `private`, pomijane w `public`/`family`, ukrywane przez `--hide-private`. |
 | Czy usunięcie źródła usuwa kopie? | Tak, ale najpierw trafiają do `backups/media`; zwykłe media tracą tylko `sourceId`. |
 
+## 12. Przegląd linków i kopii (Faza 11 — rozstrzygnięte)
+
+Szczegóły: [14-link-review.md](14-link-review.md), decyzje: [ADR 0015](decisions/0015-link-review.md).
+
+| Pytanie | Decyzja wdrożona |
+|---|---|
+| Nowa encja czy widok wyliczany? | Widok wyliczany z `sources` i `media`; brak nowych pól i migracji. |
+| Kiedy link jest „do sprawdzenia”? | Brak daty sprawdzenia/`linkStatus: unknown`; przeterminowany po 365 dniach; `dead`/`changed` zawsze wymaga uwagi. |
+| Skąd dzisiejsza data? | Domyślnie UTC; `today` można podać jawnie w API/CLI/MCP/JS. |
+| Co z linkami bez kopii? | Osobna kategoria `missingSnapshot`/`withoutSnapshot`; źródła bez URL nie są objęte przeglądem. |
+| Czy przegląd sprawdza sieć? | Nie; opiera się wyłącznie na ręcznych deklaracjach i lokalnych kopiach. |
+| Jak działa `--hide-private`? | Ukrywa prywatne kopie, więc liczenie `snapshotCount` obejmuje tylko widoczne media. |
+

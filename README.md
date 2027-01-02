@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–10 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, and source snapshots for link rot. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
+**Status: Phases 1–11 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange, accessibility/performance hardening, the research search ledger with source deduplication, source snapshots for link rot and a network-free link/snapshot review. The roadmap's planned phases are complete; further work is listed as optional follow-ups.**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -116,6 +116,14 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 - HTML/SVG/XML udostępniane do pobrania; PDF i obrazy z podglądem,
 - kopie objęte ZIP-em, backupami i filtrem prywatności; usunięcie źródła zachowuje kopie w `backups/media`,
 - pełna historia kopii w trybie ZIP nadal poza zakresem.
+
+### Faza 11 — lokalny przegląd linków i kopii (zakończona)
+
+- wyliczany widok `unchecked`/`stale`/`dead`/`changed`/`missingSnapshot`/`needsAttention` na podstawie `linkStatus`, `linkCheckedAt` i kopii `source_snapshot`,
+- próg 365 dni, dzień odniesienia `today` opcjonalny w API/CLI/MCP/JS,
+- `Vault.link_review`, CLI `link-review`, MCP `get_link_review`, JS `Core.linkReview`,
+- panel **Przegląd linków** w zakładce **Źródła** z podsumowaniem i listami; kliknięcie otwiera inspektor źródła,
+- brak nowych pól, migracji i żądań sieciowych; `--hide-private` wpływa na widoczność liczenia kopii.
 
 ### Jeszcze nie ma
 
@@ -271,6 +279,7 @@ Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write` albo profilu `
 11. [Otwarte pytania](docs/11-open-questions.md)
 12. [Dziennik kwerend badawczych](docs/12-research-ledger.md)
 13. [Kopie źródeł internetowych](docs/13-source-snapshots.md)
+14. [Przegląd linków i kopii źródeł](docs/14-link-review.md)
 
 Decyzje architektoniczne:
 
@@ -288,6 +297,7 @@ Decyzje architektoniczne:
 - [ADR 0012 — interoperacyjność, historia i jakość](docs/decisions/0012-interoperability-history-quality.md)
 - [ADR 0013 — dziennik kwerend badawczych](docs/decisions/0013-research-search-ledger.md)
 - [ADR 0014 — kopie źródeł internetowych jako media](docs/decisions/0014-source-snapshots.md)
+- [ADR 0015 — lokalny przegląd linków i kopii źródeł](docs/decisions/0015-link-review.md)
 
 Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -295,7 +305,7 @@ Zasady współpracy i ochrony danych: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Dane:** Python 3, biblioteka standardowa; JSON + Markdown.
 - **UI:** HTML, CSS i JavaScript bez zależności zewnętrznych; brak CDN, fontów z sieci i telemetrii.
-- **Agenci:** MCP przez stdio oraz CLI; Faza 4–10: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend.
+- **Agenci:** MCP przez stdio oraz CLI; Faza 4–11: read-only domyślnie, profile `reader/editor/admin`, `--hide-private`, import/eksport (w tym CSV/GEDCOM), media i kopie źródeł, badania, dziennik kwerend, przegląd linków.
 - **Walidacja:** spójne reguły w walidatorze Python i w `app/core.js`; CLI/MCP korzystają z walidatora Python.
 
 ## Zasada prywatności

@@ -1,6 +1,6 @@
 # Dostęp agentów AI — MCP i CLI
 
-> **Stan Phase 10:** CLI i MCP obsługują odczyt, zapis, import, eksport CSV/GEDCOM, media i kopie źródeł, badania, dziennik kwerend, profile i ukrywanie prywatnych rekordów. Domyślnie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest obsługiwany przez CLI/UI, bo MCP nie przyjmuje ścieżek plików.
+> **Stan Phase 11:** CLI i MCP obsługują odczyt, zapis, import, eksport CSV/GEDCOM, media i kopie źródeł, badania, dziennik kwerend, przegląd linków, profile i ukrywanie prywatnych rekordów. Domyślnie read-only; zapis wymaga `--allow-write` lub profilu `editor`/`admin`. ZIP jest obsługiwany przez CLI/UI, bo MCP nie przyjmuje ścieżek plików.
 
 ## 1. Zasady
 
@@ -102,6 +102,7 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `list_dossiers` | Lista dokumentów bez treści. |
 | `list_media` | Lista metadanych mediów. |
 | `list_research` | Lista pytań i hipotez badawczych. |
+| `get_link_review` | Wyliczony przegląd linków i kopii źródeł; opcjonalny `today` (`YYYY-MM-DD`). |
 | `list_searches` | Dziennik kwerend; filtry osoby, serwisu, wyniku i `queryKey`. |
 | `get_search` | Jedna kwerenda po ID. |
 | `search_searches` | Wyszukiwanie w dzienniku kwerend. |
@@ -131,7 +132,7 @@ python3 -m family_vault --vault /path/to/new-vault --allow-write \
 | `add_search`, `update_search`, `delete_search` | Dziennik kwerend; świeży duplikat wymaga `retryOf` lub `allowDuplicate`. |
 | `import_csv`, `import_gedcom` | Import osób/relacji/źródeł z CSV oraz podstawowych osób i relacji z GEDCOM; CSV raportuje błędne wiersze. |
 
-Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. `add_search` i `update_search` przyjmują też `allowDuplicate`. `import_media` przyjmuje metadane kopii źródła w `data` (rola `source_snapshot`); przy brakujących wartościach uzupełnia `capturedAt`, `captureMethod` i `capturedUrl`. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane. CLI udostępnia odpowiedniki `add-search`, `update-search`, `delete-search` (z `--allow-duplicate`) oraz odczyt `list-searches`, `get-search`, `search-searches`, `search-coverage`, `find-search-duplicates`, `find-source-duplicates`.
+Narzędzia zapisu przyjmują `data` (obiekt pól), opcjonalne `expectedRevision` i opcjonalne `content` dla dokumentów. `add_search` i `update_search` przyjmują też `allowDuplicate`. `import_media` przyjmuje metadane kopii źródła w `data` (rola `source_snapshot`); przy brakujących wartościach uzupełnia `capturedAt`, `captureMethod` i `capturedUrl`. Zwracają zaktualizowany obiekt i nową rewizję. Przy konflikcie rewizji zwracają błąd. ID obiektu może być podane w `data`; jeśli go brak, jest generowane. CLI udostępnia odpowiedniki `add-search`, `update-search`, `delete-search` (z `--allow-duplicate`) oraz odczyt `link-review` (z opcjonalnym `--today`), `list-searches`, `get-search`, `search-searches`, `search-coverage`, `find-search-duplicates`, `find-source-duplicates`.
 
 ### 3.3. Profile uprawnień
 

@@ -144,4 +144,5 @@ Znaczenie pól:
 - [Testy i kryteria akceptacji](09-testing-and-acceptance.md)
 - [Roadmap](10-roadmap.md)
 - [Otwarte pytania](11-open-questions.md)
-- [Dziennik kwerend badawczych — plan](12-research-ledger.md)
+- [Dziennik kwerend badawczych](12-research-ledger.md)
+- [Przegląd linków i kopii źródeł](14-link-review.md)

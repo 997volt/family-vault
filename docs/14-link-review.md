@@ -1,0 +1,54 @@
+# Przegląd linków i kopii źródeł — Faza 11
+
+> **Status:** zrealizowane w Fazie 11 (2027-01-02). Decyzje architektoniczne: [ADR 0015](decisions/0015-link-review.md).
+
+## 1. Cel
+
+Dać użytkownikowi i agentowi **lokalny, sieciowo niezależny** obraz stanu linków źródeł oraz pokrycia ich kopiami. Widok nie sprawdza stron w internecie — pokazuje wyłącznie dane zapisane w vaultcie: `sources.linkStatus`, `sources.linkCheckedAt` i media z `role: source_snapshot`.
+
+## 2. Model i definicje
+
+Przegląd jest wyliczany, nie jest nową encją ani listą w indeksie.
+
+Dla każdego źródła z niepustym `url` (albo `canonicalUrl`, gdy `url` jest puste):
+
+- `unchecked` — brak poprawnej daty `linkCheckedAt` albo `linkStatus` równe `unknown`,
+- `stale` — data `linkCheckedAt` jest starsza niż 365 dni względem dnia odniesienia (domyślnie bieżąca data UTC),
+- `deadOrChanged` — `linkStatus` równe `dead` lub `changed`,
+- `missingSnapshot` — brak widocznego media z `role: source_snapshot` powiązanego przez `sourceId`,
+- `needsAttention` — `unchecked` lub `stale` lub `deadOrChanged`.
+
+Próg 365 dni jest stałą `LINK_REVIEW_MAX_AGE_DAYS`; dzień odniesienia można podać jawnie (`today`, `YYYY-MM-DD`) w API/CLI/MCP, żeby wyniki były testowalne i deterministyczne.
+
+## 3. Interfejsy
+
+- **Python:** `Vault.link_review(today=None)` zwraca `today`, `cutoff`, `maxAgeDays`, `counts` i listę `sources` z wyliczonymi flagami.
+- **CLI:** `family-vault link-review [--today YYYY-MM-DD]`.
+- **MCP:** narzędzie odczytu `get_link_review` z opcjonalnym `today`.
+- **JavaScript:** `Core.linkReview(index, today)` — te same pola i progi co w Pythonie.
+- **UI:** panel **Przegląd linków** w zakładce **Źródła** z podsumowaniem, listą źródeł wymagających uwagi i listą źródeł bez kopii. Kliknięcie pozycji otwiera inspektora źródła, w którym można dodać kopię i zmienić status linku.
+
+## 4. Prywatność i granice
+
+- Widok nie wykonuje żadnych żądań sieciowych i nie korzysta z `localStorage`/`IndexedDB`.
+- `--hide-private` ukrywa prywatne kopie przed liczeniem i listą; wpływa to na widoczny `snapshotCount`, zgodnie z zasadą, że filtr aplikacji nie ujawnia ukrytych rekordów.
+- Źródła bez URL nie wchodzą do przeglądu; książki i dane rodzinne nie są sztucznie oznaczane jako brakujące linki.
+- `linkStatus`/`linkCheckedAt` nadal są wpisywane ręcznie lub przez agenta; przegląd nie twierdzi, że link jest w danym momencie osiągalny.
+
+## 5. Kryteria wyjścia
+
+- [x] przegląd wyliczany z istniejących pól, bez nowej encji,
+- [x] Python/CLI/MCP/JS mają spójne progi i nazwy pól,
+- [x] `--hide-private` nie ujawnia prywatnych kopii,
+- [x] testy syntetyczne dla `unchecked`, `stale`, `dead`/`changed`, braku kopii i `today`,
+- [x] UI pokazuje panel i otwiera źródło; brak żądań sieciowych,
+- [x] dokumentacja i ADR są aktualne.
+
+## 6. Powiązane
+
+- [04-data-model.md](04-data-model.md)
+- [06-ai-access.md](06-ai-access.md)
+- [07-privacy-and-security.md](07-privacy-and-security.md)
+- [10-roadmap.md](10-roadmap.md)
+- [13-source-snapshots.md](13-source-snapshots.md)
+- [ADR 0014 — kopie źródeł](decisions/0014-source-snapshots.md)
