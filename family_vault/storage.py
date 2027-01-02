@@ -1409,6 +1409,22 @@ class Vault:
                 media = normalize_media(raw)
             except SchemaError as exc:
                 raise VaultError(str(exc)) from exc
+            if media.get("role") == "source_snapshot":
+                if not media.get("captureMethod"):
+                    media["captureMethod"] = "manual_upload"
+                if not media.get("capturedAt"):
+                    media["capturedAt"] = utc_now()
+                if not media.get("capturedUrl") and media.get("sourceId"):
+                    source = next(
+                        (
+                            item
+                            for item in index.get("sources", [])
+                            if item.get("id") == media.get("sourceId")
+                        ),
+                        None,
+                    )
+                    if source is not None:
+                        media["capturedUrl"] = str(source.get("url") or "")
             if self.hide_private and media.get("privacy") == "private":
                 raise VaultError("private media are hidden by --hide-private")
             if not media["id"]:
@@ -1721,9 +1737,44 @@ class Vault:
     def delete_source(
         self, source_id: str, expected_revision: int | None = None
     ) -> dict[str, Any]:
-        """Delete a source and remove all source references to it."""
+        """Delete a source and remove all source references to it.
+
+        Source snapshots are removed from the index and filesystem after a
+        backup copy is written to ``backups/media``. Ordinary media attached
+        to the source keep their files and only lose the ``sourceId`` link.
+        """
         index, base = self._load_for_write(expected_revision)
         source = self._find_item(index["sources"], source_id, "source")
+        snapshot_media = [
+            item
+            for item in index.get("media", [])
+            if item.get("sourceId") == source_id
+            and item.get("role") == "source_snapshot"
+        ]
+        prepared: list[tuple[Path, bytes, dict[str, Any]]] = []
+        for item in snapshot_media:
+            file_value = item.get("file", "")
+            if not isinstance(file_value, str) or not file_value.startswith("media/"):
+                raise VaultError(f"invalid media file: {file_value!r}")
+            media_path = self.root / file_value
+            if media_path.is_symlink() or not media_path.is_file():
+                raise VaultError(f"media file not found: {file_value}")
+            try:
+                media_bytes = media_path.read_bytes()
+            except OSError as exc:
+                raise VaultError(f"cannot read media file: {exc}") from exc
+            prepared.append((media_path, media_bytes, item))
+        media_backup_dir = self.backups_dir / "media"
+        if prepared:
+            media_backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for media_path, _, item in prepared:
+            destination = media_backup_dir / f"{item['id']}.{_timestamp()}{media_path.suffix}"
+            try:
+                shutil.copy2(media_path, destination)
+                os.chmod(destination, 0o600)
+            except OSError as exc:
+                raise VaultError(f"cannot create media backup: {exc}") from exc
+            self._prune(media_backup_dir, f"{item['id']}.*", 5)
         index["sources"] = [item for item in index["sources"] if item is not source]
         for collection in ("people", "relationships", "events", "dossiers", "research"):
             for item in index.get(collection, []):
@@ -1732,6 +1783,10 @@ class Vault:
                     for reference in item.get("sources", [])
                     if reference != source_id
                 ]
+        snapshot_ids = {item.get("id") for item in snapshot_media}
+        index["media"] = [
+            item for item in index.get("media", []) if item.get("id") not in snapshot_ids
+        ]
         for item in index.get("media", []):
             if item.get("sourceId") == source_id:
                 item["sourceId"] = ""
@@ -1741,10 +1796,27 @@ class Vault:
                 for reference in item.get("sourceIds", [])
                 if reference != source_id
             ]
-        saved = self.save_index(index, expected_revision=base)
+        removed_paths: list[Path] = []
+        try:
+            for media_path, _, _ in prepared:
+                try:
+                    media_path.unlink()
+                    removed_paths.append(media_path)
+                except OSError as exc:
+                    raise VaultError(f"cannot delete media file: {exc}") from exc
+            saved = self.save_index(index, expected_revision=base)
+        except Exception:
+            for media_path, media_bytes, _ in prepared:
+                if media_path in removed_paths:
+                    try:
+                        _atomic_write_bytes(media_path, media_bytes)
+                    except OSError:
+                        pass
+            raise
         return {
             "revision": saved["revision"],
             "deleted": {"type": "source", "id": source_id},
+            "removedMediaIds": sorted(str(item.get("id") or "") for item in snapshot_media),
         }
 
     @staticmethod
