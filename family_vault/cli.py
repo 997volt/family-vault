@@ -204,6 +204,15 @@ def build_parser() -> argparse.ArgumentParser:
     search_snapshots.add_argument("query")
     search_snapshots.add_argument("--source", dest="source_id", help="filter by source id")
     search_snapshots.add_argument("--dossier", dest="dossier_id", help="filter by dossier id")
+    snapshot_timeline = subparsers.add_parser(
+        "snapshot-timeline", help="show source snapshots and consecutive text changes"
+    )
+    snapshot_timeline.add_argument("source_id")
+    compare_snapshots = subparsers.add_parser(
+        "compare-snapshots", help="compare extracted text of two snapshots"
+    )
+    compare_snapshots.add_argument("left_id")
+    compare_snapshots.add_argument("right_id")
     search_coverage = subparsers.add_parser(
         "search-coverage", help="show derived person × provider coverage"
     )
@@ -609,6 +618,10 @@ def main(argv: list[str] | None = None) -> int:
                     dossier_id=args.dossier_id,
                 )
             )
+        elif args.command == "snapshot-timeline":
+            print_json(vault.source_snapshot_timeline(args.source_id))
+        elif args.command == "compare-snapshots":
+            print_json(vault.compare_snapshots(args.left_id, args.right_id))
         elif args.command == "search-coverage":
             print_json(vault.search_coverage(args.person_id))
         elif args.command == "find-search-duplicates":

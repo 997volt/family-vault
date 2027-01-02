@@ -45,6 +45,7 @@ from .schema import (
     normalize_source,
     utc_now,
 )
+from .snapshot_diff import compare_snapshot_texts
 from .snapshot_text import extract_snapshot_text
 from .validation import validate_index
 
@@ -595,6 +596,96 @@ class Vault:
         except ValueError as exc:
             raise VaultError(f"{label} must be YYYY-MM-DD") from exc
 
+    @staticmethod
+    def _snapshot_timeline_meta(media: dict[str, Any]) -> dict[str, Any]:
+        text = str(media.get("extractedText") or "")
+        return {
+            "id": media.get("id", ""),
+            "title": media.get("title", ""),
+            "capturedAt": media.get("capturedAt", ""),
+            "captureMethod": media.get("captureMethod", ""),
+            "contentType": media.get("contentType", ""),
+            "textLength": len(text),
+        }
+
+    def source_snapshot_timeline(self, source_id: str) -> dict[str, Any]:
+        """Return visible snapshots of one source and consecutive text diffs."""
+        index = self._load_valid_index()
+        source = next(
+            (
+                item
+                for item in index.get("sources", [])
+                if item.get("id") == source_id
+            ),
+            None,
+        )
+        if source is None:
+            raise VaultError(f"source not found: {source_id}")
+        ordered = [
+            (order, media)
+            for order, media in enumerate(index.get("media", []))
+            if media.get("role") == "source_snapshot"
+            and media.get("sourceId") == source_id
+            and self._media_visible(media)
+        ]
+        ordered.sort(
+            key=lambda pair: (str(pair[1].get("capturedAt") or ""), pair[0])
+        )
+        snapshots = [self._snapshot_timeline_meta(media) for _, media in ordered]
+        comparisons: list[dict[str, Any]] = []
+        for (_, left), (_, right) in zip(ordered, ordered[1:]):
+            comparison = compare_snapshot_texts(
+                str(left.get("extractedText") or ""),
+                str(right.get("extractedText") or ""),
+            )
+            comparisons.append(
+                {
+                    "fromId": left.get("id", ""),
+                    "toId": right.get("id", ""),
+                    "fromCapturedAt": left.get("capturedAt", ""),
+                    "toCapturedAt": right.get("capturedAt", ""),
+                    **comparison,
+                }
+            )
+        return {
+            "sourceId": source_id,
+            "sourceTitle": source.get("title", ""),
+            "snapshots": snapshots,
+            "comparisons": comparisons,
+            "latestChange": comparisons[-1] if comparisons else None,
+            "changedSinceLastSnapshot": bool(
+                comparisons and comparisons[-1].get("changed")
+            ),
+        }
+
+    def compare_snapshots(self, left_id: str, right_id: str) -> dict[str, Any]:
+        """Compare extracted text of two snapshots (added = right minus left)."""
+        index = self._load_valid_index()
+        by_id = {
+            str(item.get("id") or ""): item for item in index.get("media", [])
+        }
+        left = by_id.get(left_id)
+        right = by_id.get(right_id)
+        if (
+            left is None
+            or right is None
+            or left.get("role") != "source_snapshot"
+            or right.get("role") != "source_snapshot"
+            or not self._media_visible(left)
+            or not self._media_visible(right)
+        ):
+            raise VaultError("media not available for that snapshot")
+        return {
+            "leftId": left_id,
+            "rightId": right_id,
+            "leftCapturedAt": left.get("capturedAt", ""),
+            "rightCapturedAt": right.get("capturedAt", ""),
+            **compare_snapshot_texts(
+                str(left.get("extractedText") or ""),
+                str(right.get("extractedText") or ""),
+            ),
+        }
+
     def link_review(self, today: str | None = None) -> dict[str, Any]:
         """Return a network-free link-check and snapshot overview."""
         index = self._load_valid_index()
@@ -604,15 +695,15 @@ class Vault:
             else datetime.now(timezone.utc).date()
         )
         cutoff = today_date - timedelta(days=LINK_REVIEW_MAX_AGE_DAYS)
-        snapshots: dict[str, list[dict[str, Any]]] = {}
-        for media in index.get("media", []):
+        snapshots: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        for order, media in enumerate(index.get("media", [])):
             if media.get("role") != "source_snapshot":
                 continue
             if not self._media_visible(media):
                 continue
             source_id = str(media.get("sourceId") or "")
             if source_id:
-                snapshots.setdefault(source_id, []).append(media)
+                snapshots.setdefault(source_id, []).append((order, media))
         rows: list[dict[str, Any]] = []
         for source in index.get("sources", []):
             url = str(source.get("url") or source.get("canonicalUrl") or "").strip()
@@ -626,12 +717,23 @@ class Vault:
                     checked_date = date.fromisoformat(checked_at)
                 except ValueError:
                     checked_date = None
-            media_items = snapshots.get(str(source.get("id") or ""), [])
+            media_items = sorted(
+                snapshots.get(str(source.get("id") or ""), []),
+                key=lambda pair: (str(pair[1].get("capturedAt") or ""), pair[0]),
+            )
             snapshot_count = len(media_items)
             latest_snapshot_at = max(
-                (str(item.get("capturedAt") or "") for item in media_items),
+                (str(item.get("capturedAt") or "") for _, item in media_items),
                 default="",
             )
+            text_changed = False
+            if len(media_items) >= 2:
+                text_changed = bool(
+                    compare_snapshot_texts(
+                        str(media_items[-2][1].get("extractedText") or ""),
+                        str(media_items[-1][1].get("extractedText") or ""),
+                    ).get("changed")
+                )
             unchecked = checked_date is None or status == "unknown"
             stale = checked_date is not None and checked_date < cutoff
             dead_or_changed = status in {"dead", "changed"}
@@ -645,10 +747,13 @@ class Vault:
                     "unchecked": unchecked,
                     "stale": stale,
                     "deadOrChanged": dead_or_changed,
+                    "textChanged": text_changed,
                     "snapshotCount": snapshot_count,
                     "latestSnapshotAt": latest_snapshot_at,
                     "missingSnapshot": snapshot_count == 0,
-                    "needsAttention": unchecked or stale or dead_or_changed,
+                    "needsAttention": (
+                        unchecked or stale or dead_or_changed or text_changed
+                    ),
                 }
             )
         counts = {
@@ -660,6 +765,7 @@ class Vault:
             "unchecked": sum(1 for row in rows if row["unchecked"]),
             "stale": sum(1 for row in rows if row["stale"]),
             "deadOrChanged": sum(1 for row in rows if row["deadOrChanged"]),
+            "textChanged": sum(1 for row in rows if row["textChanged"]),
             "withSnapshot": sum(1 for row in rows if row["snapshotCount"] > 0),
             "withoutSnapshot": sum(1 for row in rows if row["missingSnapshot"]),
             "needsAttention": sum(1 for row in rows if row["needsAttention"]),

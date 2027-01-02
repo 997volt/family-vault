@@ -125,6 +125,29 @@ READ_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "get_snapshot_timeline",
+        "description": "Return visible snapshots of a source and consecutive text comparisons.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"sourceId": {"type": "string"}},
+            "required": ["sourceId"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "compare_snapshots",
+        "description": "Compare extracted text of two snapshots (added = right minus left).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "leftId": {"type": "string"},
+                "rightId": {"type": "string"},
+            },
+            "required": ["leftId", "rightId"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "validate_vault",
         "description": "Validate the vault and return errors and warnings.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -530,6 +553,13 @@ def call_tool(
                 str(arguments.get("query", "")),
                 source_id=str(source_id) if source_id is not None else None,
                 dossier_id=str(dossier_id) if dossier_id is not None else None,
+            )
+        if name == "get_snapshot_timeline":
+            return vault.source_snapshot_timeline(str(arguments.get("sourceId", "")))
+        if name == "compare_snapshots":
+            return vault.compare_snapshots(
+                str(arguments.get("leftId", "")),
+                str(arguments.get("rightId", "")),
             )
         if name == "validate_vault":
             return vault.validate()
