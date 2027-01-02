@@ -3788,6 +3788,62 @@
       </article>`;
   }
 
+  function renderLinkReviewPanel(sources) {
+    if (!sources.length) return "";
+    const review = Core.linkReview(state.vault.index);
+    const byId = state.vault.maps.sources;
+    const counts = review.counts;
+    const chips = [
+      `<span class="chip">linki: ${counts.withUrl}</span>`,
+      `<span class="chip">bez kopii: ${counts.withoutSnapshot}</span>`,
+      counts.deadOrChanged ? `<span class="chip chip-warn">martwe/zmienione: ${counts.deadOrChanged}</span>` : "",
+      counts.unchecked ? `<span class="chip chip-warn">bez sprawdzenia: ${counts.unchecked}</span>` : "",
+      counts.stale ? `<span class="chip chip-warn">przeterminowane: ${counts.stale}</span>` : "",
+    ].filter(Boolean).join("");
+    const group = (title, items, meta) => {
+      if (!items.length) return "";
+      const rows = items.map((row) => {
+        const source = byId.get(row.sourceId);
+        const titleText = source ? source.title || "(bez tytułu)" : row.title || row.sourceId;
+        const rowMeta = meta(row);
+        return `<button type="button" class="link-review-item" data-source-id="${esc(row.sourceId)}">
+          <strong>${esc(titleText)}</strong>
+          <span class="muted">${esc(rowMeta)}</span>
+        </button>`;
+      }).join("");
+      return `<details class="link-review-group" open>
+        <summary>${esc(title)} <span class="muted">${items.length}</span></summary>
+        <div class="link-review-list">${rows}</div>
+      </details>`;
+    };
+    const critical = review.sources.filter((row) => row.deadOrChanged || row.unchecked || row.stale);
+    const missing = review.sources.filter((row) => row.missingSnapshot);
+    const groups = [
+      group("Martwe, zmienione lub do sprawdzenia", critical, (row) => {
+        const parts = [
+          LINK_STATUS_PL[row.linkStatus] || row.linkStatus,
+          row.linkCheckedAt || "brak daty sprawdzenia",
+          row.stale ? "termin przeglądu minął" : "",
+          row.snapshotCount ? `${row.snapshotCount} ${plural(row.snapshotCount, "kopia", "kopie", "kopii")}` : "brak kopii",
+        ];
+        return parts.filter(Boolean).join(" · ");
+      }),
+      group("Bez kopii źródła", missing, (row) => {
+        const parts = [
+          LINK_STATUS_PL[row.linkStatus] || row.linkStatus,
+          row.linkCheckedAt ? `sprawdzono ${row.linkCheckedAt}` : "brak daty sprawdzenia",
+        ];
+        return parts.join(" · ");
+      }),
+    ].join("");
+    return `<div class="panel link-review-panel">
+      <div class="panel-head"><h2>Przegląd linków</h2><span class="muted">${esc(review.today)} · ${review.maxAgeDays} dni</span></div>
+      <div class="link-review-summary">${chips}</div>
+      ${groups || (review.counts.withUrl ? '<div class="empty">Wszystkie linki są sprawdzone i mają kopie source_snapshot.</div>' : '<div class="empty">Brak źródeł z adresem URL.</div>')}
+      <p class="field-note">Widok wyliczany z pól linkStatus/linkCheckedAt i kopii źródła. Nie sprawdza linków w sieci.</p>
+    </div>`;
+  }
+
   function renderSourcesView() {
     const sources = [...state.vault.maps.sources.values()].sort((a, b) =>
       String(a.title || "").localeCompare(String(b.title || ""), "pl")
@@ -3801,7 +3857,7 @@
         <span class="source-title">${esc(source.title || "(bez tytułu)")}</span>
         <span class="source-meta">${esc([source.author, source.date].filter(Boolean).join(" · ") || "brak autora i daty")}</span>
       </button>`).join("");
-    return `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} ${plural(sources.length, "źródło", "źródła", "źródeł")}</span>${newSourceButton}</div><div class="source-list">${items}</div></div>`;
+    return renderLinkReviewPanel(sources) + `<div class="panel"><div class="panel-head"><h2>Źródła</h2><span class="muted">${sources.length} ${plural(sources.length, "źródło", "źródła", "źródeł")}</span>${newSourceButton}</div><div class="source-list">${items}</div></div>`;
   }
 
   function renderSearchResults(query) {
