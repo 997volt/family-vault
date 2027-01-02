@@ -11,6 +11,8 @@
 - **Faza 6 — dopracowanie i rozszerzenia:** zakończona dla wybranego zakresu. Usuwanie dokumentów, nowy vault, media, badania, undo/redo.
 - **Faza 7 — prywatność, historia i import strukturalny:** zakończona. Filtry eksportu, profile, `--hide-private`, historia kopii, dostępność i CSV/GEDCOM.
 - **Faza 8 — interoperacyjność i jakość:** zakończona. Import/eksport CSV/GEDCOM w UI, podgląd historii i paczka kopii, indeks wyszukiwania, paginacja, dostępność.
+- **Faza 9 — dziennik kwerend badawczych:** zaplanowana, jeszcze niezaimplementowana. Szczegóły: [12-research-ledger.md](12-research-ledger.md).
+- **Faza 10 — kopie źródeł internetowych:** zaplanowana, jeszcze niezaimplementowana. Szczegóły: [13-source-snapshots.md](13-source-snapshots.md).
 - **Kolejne opcjonalne:** dalsza optymalizacja bardzo dużych vaultów i multimediów, szyfrowanie (odroczone).
 
 ## Faza 1 — fundament danych (zakończona)
@@ -153,3 +155,51 @@ Pozostałe kandydatury (poza wybranym zakresem Fazy 6):
 ## Faza 8 — interoperacyjność i jakość (zakończona)
 
 > Zrealizowane: import/eksport CSV/GEDCOM w UI i CLI/MCP, podgląd przywracania z dopasowaniem plików, paczka kopii ZIP, indeks wyszukiwania, paginacja list/wyników, pułapka fokusu, skip link i `aria-live`.
+
+## Faza 9 — dziennik kwerend badawczych (zaplanowana)
+
+> **Status:** plan / następny krok; **jeszcze niezaimplementowany**. Szczegółowy plan i proponowany model danych: [12-research-ledger.md](12-research-ledger.md).
+
+Cel: prowadzić w vaultcie rejestr kwerend internetowych — także nieudanych i zablokowanych — żeby nie powtarzać tych samych wyszukiwań i oddzielić serwis, kwerendę, źródło oraz ustalenie.
+
+Zakres MVP:
+
+- nowa sekcja `searches` w indeksie vaulta (proponowany prefiks ID `w_...`),
+- statusy `found`/`no_match`/`partial`/`blocked`/`error`, `queryKey`, `reviewAfter` i `retryOf`,
+- powiązania z osobami, badaniami, źródłami i dokumentami,
+- proste pola deduplikacji źródeł (`provider`, `externalId`, `canonicalUrl`, `sourceType`),
+- widok pokrycia osoby/serwisu wyliczany z kwerend,
+- obsługa w CLI/MCP/UI z zachowaniem profili uprawnień i prywatności.
+
+Kryteria wyjścia:
+
+- starsze vaulty otwierają się z pustą listą `searches`,
+- CRUD kwerend z walidacją referencji i ich czyszczeniem przy usuwaniu obiektów,
+- deterministyczny `queryKey` i wykrywanie świeżych duplikatów,
+- testy prywatności, braku sieci i wyłącznie dane syntetyczne.
+
+Poza zakresem: automatyczne scrapowanie internetu, katalog serwisów (możliwy w kolejnym kroku) i osobna encja `findings`.
+
+## Faza 10 — kopie źródeł internetowych (zaplanowana)
+
+> **Status:** plan / następny krok; **jeszcze niezaimplementowany**. Szczegółowy plan i proponowany model danych: [13-source-snapshots.md](13-source-snapshots.md).
+
+Cel: zachować kopię źródła z chwili dostępu, żeby wygaśnięcie linku lub zmiana strony nie odbierała możliwości weryfikacji. Źródło pozostaje w `sources`; kopia jest osobnym plikiem powiązanym z nim w `media`, a nie zamiennikiem źródła.
+
+Zakres MVP:
+
+- wykorzystanie `media` jako nośnika kopii (PDF/obraz/tekst) powiązanego przez `sourceId`,
+- opcjonalne metadane kopii: rola `source_snapshot`, `capturedAt`, `capturedUrl`, `captureMethod`, `captureNote`,
+- wiele kopii jednego źródła, bez nadpisywania starszych,
+- obsługa wygaśnięcia linku: zachowanie oryginalnego URL-a, oznaczenie `linkStatus`/`linkCheckedAt` i wskazanie kopii,
+- eksport, backupy i filtrowanie prywatności dla kopii,
+- UI/CLI/MCP bez pobierania stron i bez żądań sieciowych.
+
+Kryteria wyjścia:
+
+- stare vaulty i zwykłe media walidują się bez zmian,
+- istnieje możliwość dodania wielu kopii źródła z hashem, datą, metodą i prywatnością,
+- filtr prywatności i `--hide-private` obejmują kopie,
+- testy syntetyczne dla martwego linku, zmienionej strony i wielu kopii.
+
+Poza zakresem: automatyczne pobieranie stron, obchodzenie paywalli/loginów, gwarancja archiwizacji zewnętrznej i OCR.

@@ -102,3 +102,30 @@ Do potwierdzenia:
 - czy UI ma obsługiwać wiele korzeni drzewa od razu,
 - czy `--hide-private` ma być twardym ACL zamiast filtrem aplikacji,
 - czy historia kopii ma być dostępna również w trybie ZIP (backupy nie są częścią ZIP-a).
+
+## 10. Dziennik kwerend badawczych (Faza 9 — plan)
+
+Szczegóły: [12-research-ledger.md](12-research-ledger.md).
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Jak dzielić wpisy kwerend? | Jeden wpis = jedna próba; ten sam `queryKey` z nowym wpisem i `retryOf` po `reviewAfter`. |
+| Gdzie przechowywać dziennik? | Sekcja `searches` w indeksie vaulta; osobny plik dopiero przy dużym dzienniku. |
+| Czy serwisy mają osobną encję? | Na start pole `provider` w kwerendzie; katalog serwisów w kolejnym kroku. |
+| Jak obsługiwać duplikaty? | Ostrzeżenie z informacją o istniejącym wpisie; świadome powtórzenie wymaga `retryOf`/potwierdzenia. |
+| Domyślny `reviewAfter`? | Konfigurowalny per serwis; brak dla źródeł statycznych, np. 6–12 miesięcy dla baz dynamicznych. |
+| Czy dziennik trafia do eksportu publicznego? | Domyślnie nie; kwerendy i warianty nazwisk są prywatne. |
+
+## 11. Kopie źródeł internetowych (Faza 10 — plan)
+
+Szczegóły: [13-source-snapshots.md](13-source-snapshots.md).
+
+| Pytanie | Propozycja domyślna |
+|---|---|
+| Osobna encja `snapshots` czy `media`? | `media` z rolą `source_snapshot`; wykorzystać istniejące źródła plików, hash, ZIP i backupy. |
+| Jaki format kopii jest domyślny? | PDF z tekstem lub tekst; screenshot opcjonalny; HTML raczej do pobrania niż aktywnego renderowania. |
+| Czy aplikacja pobiera strony sama? | Nie; pobranie jest świadome i zewnętrzne, aplikacja tylko importuje plik. |
+| Jak oznaczać martwy link? | Zachować oryginalny URL, dodać `linkStatus`/`linkCheckedAt` i wskazać kopię; archiwum zewnętrzne tylko jako uzupełnienie. |
+| Czy kopie trafiają do eksportu publicznego? | Domyślnie nie; `privacy: private` i ukrywanie przez `--hide-private`. |
+| Czy usunięcie źródła usuwa kopie? | Domyślnie nie bez potwierdzenia; kopie zostają w backupach i można je jawnie usunąć. |
+

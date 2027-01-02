@@ -1,6 +1,6 @@
 # Family Vault
 
-**Status: Phases 1–8 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange and accessibility/performance hardening.**
+**Status: Phases 1–8 implemented: data core, read-only/editing UI, gated MCP/CLI write access, import/export/search, media, research, undo history, privacy filters, agent profiles, structured CSV/GEDCOM interchange and accessibility/performance hardening. Phase 9 — research search ledger and source deduplication — is planned, not implemented yet (see [plan](docs/12-research-ledger.md)). Phase 10 — source snapshots for link rot — is planned, not implemented yet (see [plan](docs/13-source-snapshots.md)).**
 
 Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
@@ -103,7 +103,9 @@ Family Vault to lokalna, prywatna aplikacja genealogiczna. Projekt zakłada:
 
 - pełnej historii kopii w trybie ZIP (backupy nie są częścią ZIP-a),
 - szyfrowania w aplikacji (decyzja: na tym etapie brak),
-- dalszych testów wydajnościowych na naprawdę dużych vaultach i mediach.
+- dalszych testów wydajnościowych na naprawdę dużych vaultach i mediach,
+- dziennika kwerend badawczych — zaplanowany jako Faza 9 (jeszcze niezaimplementowany), patrz [plan](docs/12-research-ledger.md),
+- kopii źródeł internetowych — zaplanowanych jako Faza 10 (jeszcze niezaimplementowanych), patrz [plan](docs/13-source-snapshots.md).
 
 ## Co jest w repozytorium
 
@@ -250,6 +252,8 @@ Tryb zapisu wymaga jawnej zmiany `--read-only` na `--allow-write` albo profilu `
 9. [Testy i kryteria akceptacji](docs/09-testing-and-acceptance.md)
 10. [Roadmap](docs/10-roadmap.md)
 11. [Otwarte pytania](docs/11-open-questions.md)
+12. [Dziennik kwerend badawczych — plan](docs/12-research-ledger.md)
+13. [Kopie źródeł internetowych — plan](docs/13-source-snapshots.md)
 
 Decyzje architektoniczne:
 
