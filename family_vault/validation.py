@@ -18,9 +18,13 @@ from .schema import (
     PARENT_QUALIFIER,
     PRIVACY,
     RESEARCH_STATUS,
+    SEARCH_OUTCOMES,
+    SEARCH_PERFORMED_BY,
+    SEARCH_SCOPES,
     SEX,
     SPOUSE_STATUS,
     SCHEMA,
+    compute_search_key,
     content_hash,
     dossier_file,
 )
@@ -275,6 +279,94 @@ def _check_event_record(value: Any, label: str, errors: list[str]) -> None:
     _check_enum(value.get("confidence"), CONFIDENCE, f"{label}.confidence", errors)
 
 
+def _check_review_date(value: Any, label: str, errors: list[str]) -> None:
+    if not isinstance(value, str):
+        errors.append(f"{label}: expected a string")
+        return
+    if not value:
+        return
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        errors.append(f"{label}: expected YYYY-MM-DD")
+        return
+    try:
+        _datetime.date.fromisoformat(value)
+    except ValueError:
+        errors.append(f"{label}: invalid calendar date")
+
+
+def _check_search(
+    item: dict[str, Any],
+    label: str,
+    person_ids: set[str],
+    source_ids: set[str],
+    dossier_ids: set[str],
+    research_ids: set[str],
+    search_ids: set[str],
+    errors: list[str],
+) -> None:
+    _check_string(item.get("provider"), f"{label}.provider", errors, required=True)
+    _check_string(item.get("collection"), f"{label}.collection", errors)
+    _check_enum(item.get("scope"), SEARCH_SCOPES, f"{label}.scope", errors)
+    _check_string(item.get("performedAt"), f"{label}.performedAt", errors, required=True)
+    _check_enum(
+        item.get("performedBy"), SEARCH_PERFORMED_BY, f"{label}.performedBy", errors
+    )
+    _check_enum(item.get("outcome"), SEARCH_OUTCOMES, f"{label}.outcome", errors)
+    for field in (
+        "blockedReason",
+        "resultSummary",
+        "coverageNote",
+        "reviewAfter",
+        "retryOf",
+        "notes",
+    ):
+        _check_string(item.get(field), f"{label}.{field}", errors)
+    _check_review_date(item.get("reviewAfter"), f"{label}.reviewAfter", errors)
+    for field, allowed, kind in (
+        ("subjectIds", person_ids, "person"),
+        ("sourceIds", source_ids, "source"),
+        ("dossierIds", dossier_ids, "dossier"),
+        ("researchIds", research_ids, "research"),
+    ):
+        values = item.get(field)
+        if not isinstance(values, list):
+            errors.append(f"{label}.{field}: expected a list of strings")
+            continue
+        for value in values:
+            if not isinstance(value, str):
+                errors.append(f"{label}.{field}: expected strings")
+            elif value not in allowed:
+                errors.append(f"{label}: unknown {kind} {value!r}")
+    retry_of = item.get("retryOf", "")
+    if isinstance(retry_of, str) and retry_of:
+        if retry_of == item.get("id"):
+            errors.append(f"{label}.retryOf: a search cannot retry itself")
+        elif retry_of not in search_ids:
+            errors.append(f"{label}.retryOf: unknown search {retry_of!r}")
+    query = item.get("query")
+    if not isinstance(query, dict):
+        errors.append(f"{label}.query: expected an object")
+    else:
+        _check_string(query.get("raw"), f"{label}.query.raw", errors)
+        _check_string_list(query.get("names"), f"{label}.query.names", errors)
+        _check_string_list(query.get("places"), f"{label}.query.places", errors)
+        for field in ("dateFrom", "dateTo"):
+            value_for_field = query.get(field)
+            if value_for_field is not None and not _is_int(value_for_field):
+                errors.append(f"{label}.query.{field}: expected an integer or null")
+        date_from = query.get("dateFrom")
+        date_to = query.get("dateTo")
+        if _is_int(date_from) and _is_int(date_to) and date_from > date_to:
+            errors.append(f"{label}.query: dateFrom must not exceed dateTo")
+        if not isinstance(query.get("filters"), dict):
+            errors.append(f"{label}.query.filters: expected an object")
+    query_key = item.get("queryKey")
+    if not isinstance(query_key, str) or not HASH_RE.match(query_key):
+        errors.append(f"{label}.queryKey: expected sha256:<64 hex characters>")
+    elif query_key != compute_search_key(item):
+        errors.append(f"{label}.queryKey: does not match canonical query")
+
+
 def _check_files(
     dossiers: list[dict[str, Any]],
     vault_root: Path,
@@ -484,6 +576,7 @@ def validate_index(
         "dossiers",
         "media",
         "research",
+        "searches",
     ):
         value = index.get(key)
         if not isinstance(value, list):
@@ -499,6 +592,7 @@ def validate_index(
     dossiers = [item for item in collections["dossiers"] if isinstance(item, dict)]
     media = [item for item in collections["media"] if isinstance(item, dict)]
     research = [item for item in collections["research"] if isinstance(item, dict)]
+    searches = [item for item in collections["searches"] if isinstance(item, dict)]
     for key, collection in (
         ("people", collections["people"]),
         ("relationships", collections["relationships"]),
@@ -507,6 +601,7 @@ def validate_index(
         ("dossiers", collections["dossiers"]),
         ("media", collections["media"]),
         ("research", collections["research"]),
+        ("searches", collections["searches"]),
     ):
         for position, item in enumerate(collection):
             if not isinstance(item, dict):
@@ -519,6 +614,7 @@ def validate_index(
     dids: set[str] = set()
     mids: set[str] = set()
     qids: set[str] = set()
+    wids: set[str] = set()
     for item in people:
         _check_id(item.get("id"), "person", "person", pids, errors)
     for item in relationships:
@@ -533,6 +629,8 @@ def validate_index(
         _check_id(item.get("id"), "media", "media", mids, errors)
     for item in research:
         _check_id(item.get("id"), "research", "research", qids, errors)
+    for item in searches:
+        _check_id(item.get("id"), "search", "search", wids, errors)
 
     for source in sources:
         label = f"source {source.get('id')}"
@@ -545,6 +643,10 @@ def validate_index(
             "citation",
             "accessed",
             "notes",
+            "provider",
+            "externalId",
+            "canonicalUrl",
+            "sourceType",
         ):
             _check_string(source.get(field), f"{label}.{field}", errors)
 
@@ -692,6 +794,10 @@ def validate_index(
                     errors.append(f"{label}: unknown {kind} {value!r}")
         _check_string(item.get("createdAt"), f"{label}.createdAt", errors)
         _check_string(item.get("updatedAt"), f"{label}.updatedAt", errors)
+
+    for item in searches:
+        label = f"search {item.get('id')}"
+        _check_search(item, label, pids, sids, dids, qids, wids, errors)
 
     for item in media:
         label = f"media {item.get('id')}"

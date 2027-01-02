@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import re
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -34,6 +36,9 @@ EVENT_TYPES = frozenset({
 DOSSIER_KINDS = frozenset({"biography", "research", "document", "interview", "other"})
 MEDIA_KINDS = frozenset({"image", "pdf", "audio", "video", "other"})
 RESEARCH_STATUS = frozenset({"open", "in_progress", "resolved", "rejected"})
+SEARCH_OUTCOMES = frozenset({"found", "no_match", "partial", "blocked", "error"})
+SEARCH_SCOPES = frozenset({"person", "family", "place", "collection"})
+SEARCH_PERFORMED_BY = frozenset({"user", "agent", "unknown"})
 PRIVACY = frozenset({"private", "family", "public"})
 
 ID_PATTERNS = {
@@ -44,6 +49,7 @@ ID_PATTERNS = {
     "dossier": re.compile(r"^d_[A-Za-z0-9][A-Za-z0-9_-]*$"),
     "media": re.compile(r"^m_[A-Za-z0-9][A-Za-z0-9_-]*$"),
     "research": re.compile(r"^q_[A-Za-z0-9][A-Za-z0-9_-]*$"),
+    "search": re.compile(r"^w_[A-Za-z0-9][A-Za-z0-9_-]*$"),
 }
 HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 TOP_LEVEL_LISTS = (
@@ -54,6 +60,7 @@ TOP_LEVEL_LISTS = (
     "dossiers",
     "media",
     "research",
+    "searches",
 )
 META_FIELDS = ("title", "description", "createdAt", "updatedAt")
 
@@ -100,6 +107,7 @@ def empty_index() -> dict[str, Any]:
         "dossiers": [],
         "media": [],
         "research": [],
+        "searches": [],
     }
 
 
@@ -222,6 +230,10 @@ def normalize_source(value: Any) -> dict[str, Any]:
         "citation",
         "accessed",
         "notes",
+        "provider",
+        "externalId",
+        "canonicalUrl",
+        "sourceType",
     ):
         out[field] = str(out.get(field) or "")
     return out
@@ -288,6 +300,148 @@ def normalize_research(value: Any) -> dict[str, Any]:
     return out
 
 
+def fold_search_text(value: Any) -> str:
+    """Normalize search text: lowercase, fold Polish diacritics, collapse spaces."""
+    text = unicodedata.normalize("NFD", str(value or "").lower())
+    text = text.replace("ł", "l")
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return " ".join(text.split())
+
+
+def _search_string_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = value.split(",")
+    elif isinstance(value, list):
+        items = [str(item) for item in value]
+    else:
+        raise SchemaError("expected a list of strings")
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        cleaned = item.strip()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        result.append(cleaned)
+    return result
+
+
+def _canonical_filter_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return fold_search_text(value)
+    if isinstance(value, list):
+        return [_canonical_filter_value(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            str(key): _canonical_filter_value(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    return value
+
+
+def _canonical_search_payload(search: dict[str, Any]) -> dict[str, Any]:
+    query = search.get("query")
+    if not isinstance(query, dict):
+        query = {}
+    names = sorted(
+        {
+            fold_search_text(item)
+            for item in _search_string_list(query.get("names"))
+            if fold_search_text(item)
+        }
+    )
+    places = sorted(
+        {
+            fold_search_text(item)
+            for item in _search_string_list(query.get("places"))
+            if fold_search_text(item)
+        }
+    )
+    filters = query.get("filters")
+    if not isinstance(filters, dict):
+        filters = {}
+    return {
+        "v": 1,
+        "provider": fold_search_text(search.get("provider")),
+        "collection": fold_search_text(search.get("collection")),
+        "raw": fold_search_text(query.get("raw")),
+        "names": names,
+        "places": places,
+        "dateFrom": query.get("dateFrom"),
+        "dateTo": query.get("dateTo"),
+        "filters": _canonical_filter_value(filters),
+    }
+
+
+def compute_search_key(search: dict[str, Any]) -> str:
+    """Deterministic SHA-256 key for the canonical search parameters."""
+    payload = _canonical_search_payload(search)
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def normalize_search(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise SchemaError("search must be an object")
+    out = copy.deepcopy(value)
+    out["id"] = str(out.get("id") or "")
+    out["provider"] = fold_search_text(out.get("provider"))
+    out["collection"] = fold_search_text(out.get("collection"))
+    out["scope"] = out.get("scope") or "person"
+    for field in ("subjectIds", "researchIds", "sourceIds", "dossierIds"):
+        out[field] = _search_string_list(out.get(field))
+    query_value = out.get("query")
+    if query_value is None:
+        query_value = {}
+    if not isinstance(query_value, dict):
+        raise SchemaError("search query must be an object")
+    query = copy.deepcopy(query_value)
+    query["raw"] = str(query.get("raw") or "")
+    query["names"] = _search_string_list(query.get("names"))
+    query["places"] = _search_string_list(query.get("places"))
+    for field in ("dateFrom", "dateTo"):
+        value_for_field = query.get(field)
+        if value_for_field in (None, ""):
+            query[field] = None
+        elif isinstance(value_for_field, str) and re.fullmatch(
+            r"-?\d+", value_for_field.strip()
+        ):
+            query[field] = int(value_for_field.strip())
+        else:
+            query[field] = value_for_field
+    filters = query.get("filters")
+    if filters is None:
+        filters = {}
+    if not isinstance(filters, dict):
+        raise SchemaError("search query.filters must be an object")
+    try:
+        json.dumps(filters, ensure_ascii=False)
+    except (TypeError, ValueError) as exc:
+        raise SchemaError("search query.filters must be JSON-serializable") from exc
+    query["filters"] = copy.deepcopy(filters)
+    out["query"] = query
+    for field in (
+        "performedAt",
+        "performedBy",
+        "outcome",
+        "blockedReason",
+        "resultSummary",
+        "coverageNote",
+        "reviewAfter",
+        "retryOf",
+        "notes",
+    ):
+        out[field] = str(out.get(field) or "")
+    if not out["performedBy"]:
+        out["performedBy"] = "unknown"
+    out["queryKey"] = compute_search_key(out)
+    return out
+
+
 def normalize_index(raw: Any) -> dict[str, Any]:
     """Return a normalized deep copy of a version-2 index.
 
@@ -323,6 +477,7 @@ def normalize_index(raw: Any) -> dict[str, Any]:
         "dossiers": normalize_dossier,
         "media": normalize_media,
         "research": normalize_research,
+        "searches": normalize_search,
     }
     for key, normalizer in normalizers.items():
         value = out.get(key)
